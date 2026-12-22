@@ -1,0 +1,113 @@
+# Honorarvertrag Vertretungsdozent: bilingual freelance agreement, German left, English right.
+id: honorarvertrag-vertretungsdozent-v2
+title: Honorarvertrag Vertretungsdozent / Freelance Agreement Substitute Teacher
+languages: [de, en]
+layout: columns
+prevailing: de
+parties:
+  countersigner:
+    label: {de: Auftraggeber, en: Client}
+    signs_as: {de: Träger, en: Provider}
+    name: Alexey Grigorev
+    legal_form: {de: Einzelunternehmen, en: sole proprietorship}
+    brand:
+      de: „DataTalks.Club“ (Bildungsträger „DataTalks.Club Academy“)
+      en: “DataTalks.Club” (training provider “DataTalks.Club Academy”)
+    address:
+      street: Schonensche Str. 13
+      zip: "10439"
+      city: Berlin
+      country: {de: Deutschland, en: Germany}
+    email: alexey@datatalks.club
+    vat_id: DE343190995
+  signer:
+    label: {de: Auftragnehmer, en: Contractor}
+    signs_as: {de: Dozent, en: Instructor}
+    name: {element: name}
+    email: {element: email}
+    address:
+      filled_by: signer
+      label: {de: Anschrift, en: Address}
+    tax_id:
+      filled_by: signer
+      required: false
+      label: {de: Steuernummer bzw. USt-IdNr. (falls vorhanden), en: Tax number or VAT ID (if any)}
+sections:
+  - body: DataTalks.Club Academy, AI Engineering Bootcamp
+  - heading: {de: "§ 1 Vertragsparteien", en: "§ 1 Parties"}
+    body: {de: "{{parties}}", en: "{{parties}}"}
+  - heading: {de: "§ 2 Gegenstand", en: "§ 2 Subject"}
+    body:
+      de: |-
+        1. Der Dozent übernimmt als freiberuflicher Vertretungsdozent den Unterricht in der nach AZAV zuzulassenden Weiterbildungsmaßnahme „AI Engineering Bootcamp“ (Live-Online-Unterricht in englischer Sprache) und in Folgekohorten, wenn die Lehrkraft des Trägers verhindert ist (z. B. Krankheit).
+        2. Einsätze erfolgen nur auf Anfrage des Trägers. Der Dozent kann eine Anfrage ablehnen; eine angenommene Anfrage ist verbindlich. Ein Anspruch auf eine Mindestzahl von Einsätzen besteht nicht.
+        3. Der Unterricht folgt dem Wochenplan, dem Curriculum und den Materialien des Trägers. Die didaktische Gestaltung innerhalb dieses Rahmens bestimmt der Dozent selbst.
+      en: |-
+        1. The Instructor acts as a freelance substitute teacher for the training measure “AI Engineering Bootcamp” to be approved under AZAV (live online teaching in English) and for later cohorts, when the Provider's teacher cannot teach (e.g. illness).
+        2. Assignments are made only on request of the Provider. The Instructor may decline a request; an accepted request is binding. There is no entitlement to a minimum number of assignments.
+        3. Teaching follows the Provider's weekly plan, curriculum and materials. Within this framework the Instructor decides on the teaching approach.
+  - heading: {de: "§ 3 Selbständigkeit", en: "§ 3 Self-employed status"}
+    body:
+      de: |-
+        1. Der Dozent ist selbständig tätig; ein Arbeitsverhältnis wird nicht begründet. Er ist außerhalb der vereinbarten Unterrichtszeiten frei in der Einteilung seiner Zeit und nutzt eigene Arbeitsmittel (Computer, Internet).
+        2. Der Dozent ist für die Versteuerung seiner Vergütung und für seine soziale Absicherung (einschließlich einer etwaigen Rentenversicherungspflicht als selbständige Lehrkraft) selbst verantwortlich.
+      en: |-
+        1. The Instructor is self-employed; no employment relationship is created. Outside the agreed teaching times the Instructor is free to organise his time and uses his own equipment (computer, internet).
+        2. The Instructor is responsible for paying taxes on his fees and for his own social security (including any statutory pension insurance obligation for self-employed teachers).
+  - heading: {de: "§ 4 Vergütung", en: "§ 4 Fee"}
+    body:
+      de: |-
+        1. Der Dozent erhält **75 EUR pro Zeitstunde (60 Minuten), entspricht 56,25 EUR pro Unterrichtseinheit (45 Minuten)** gehaltenen Unterrichts. Vorbereitung eines Einsatzes ist darin enthalten. Die Einweisung (§ 5 Nr. 2) wird zum gleichen Stundensatz vergütet.
+        2. Abrechnung monatlich nach Einsätzen per Rechnung; Zahlung innerhalb von 14 Tagen nach Eingang. Umsatzsteuer wird nur zusätzlich gezahlt, wenn sie gesetzlich anfällt (bei Sitz im EU-Ausland gilt das Reverse-Charge-Verfahren).
+        3. Für Bereitschaft ohne Einsatz wird keine Vergütung gezahlt.
+      en: |-
+        1. The Instructor receives **EUR 75 per clock hour (60 minutes), equivalent to EUR 56.25 per teaching unit (45 minutes)** of teaching delivered. Preparation for an assignment is included. The onboarding (§ 5 No. 2) is paid at the same hourly rate.
+        2. Invoicing monthly per assignments; payment within 14 days of receipt. VAT is paid in addition only where legally due (for a business established in another EU country, the reverse-charge procedure applies).
+        3. No fee is paid for being on standby without an assignment.
+  - heading: {de: "§ 5 Qualitätsanforderungen nach AZAV", en: "§ 5 AZAV quality obligations"}
+    body:
+      de: |-
+        1. Der Dozent beachtet die für Lehrkräfte geltenden Regelungen des QM-Handbuchs des Trägers (insbesondere Ablauf des Unterrichts, Anwesenheitsdokumentation, Feedback, Beschwerdeweg, Datenschutz).
+        2. Er nimmt vor dem ersten Einsatz an einer Einweisung teil (Handbuch, Lernumgebung, Wochenplan, Dokumentation).
+        3. Er stellt seinen aktuellen Lebenslauf sowie Nachweise über Abschlüsse und Lehrerfahrung für die Personalakte zur Verfügung und erlaubt deren Vorlage bei der fachkundigen Stelle (CERTQUA) und den Kostenträgern (Agentur für Arbeit, Jobcenter).
+        4. Er dokumentiert in seinen Einsätzen Anwesenheit und Unterrichtsinhalte, meldet Fehlzeiten und besondere Vorkommnisse am selben Tag dem Träger und wirkt an Befragungen und Feedbackgesprächen mit.
+      en: |-
+        1. The Instructor follows the rules of the Provider's quality management handbook that apply to teachers (in particular lesson flow, attendance records, feedback, complaints procedure, data protection).
+        2. Before the first assignment the Instructor takes part in an onboarding (handbook, learning platform, weekly plan, documentation).
+        3. The Instructor provides a current CV and proof of qualifications and teaching experience for the personnel file and agrees that they may be shown to the certification body (CERTQUA) and the funding bodies (Federal Employment Agency, Jobcenter).
+        4. During assignments the Instructor records attendance and lesson content, reports absences and incidents to the Provider on the same day, and takes part in surveys and feedback meetings.
+  - heading: {de: "§ 6 Vertraulichkeit", en: "§ 6 Confidentiality"}
+    body:
+      de: "Der Dozent behandelt alle ihm bekannt werdenden Informationen über Teilnehmende, Kostenträger und interne Angelegenheiten des Trägers vertraulich, auch nach Vertragsende."
+      en: "The Instructor keeps confidential all information about participants, funding bodies and internal matters of the Provider, also after the end of this agreement."
+  - heading: {de: "§ 7 Datenschutz", en: "§ 7 Data protection"}
+    body:
+      de: |-
+        1. Personenbezogene Daten von Teilnehmenden verarbeitet der Dozent nur im Auftrag und nach Weisung des Trägers, nur zur Durchführung des Unterrichts und nur in den vom Träger bereitgestellten Systemen (Art. 28, 29 DSGVO). Eine Speicherung auf eigenen Geräten oder Weitergabe an Dritte ist nicht erlaubt; Aufzeichnungen des Unterrichts sind nicht gestattet.
+        2. Nach Vertragsende gibt er alle Daten zurück oder löscht sie und bestätigt dies auf Verlangen.
+      en: |-
+        1. The Instructor processes participants' personal data only on behalf of and as instructed by the Provider, only to deliver the teaching and only in the systems provided by the Provider (Art. 28, 29 GDPR). Storing such data on own devices or sharing it with third parties is not allowed; recording lessons is not permitted.
+        2. At the end of this agreement the Instructor returns or deletes all such data and confirms this on request.
+  - heading: {de: "§ 8 Unterrichtsmaterialien", en: "§ 8 Teaching materials"}
+    body:
+      de: "Die Materialien des Trägers bleiben dessen Eigentum und dürfen nur für Einsätze nach diesem Vertrag genutzt werden. Erstellt der Dozent für einen Einsatz eigene Materialien, räumt er dem Träger ein einfaches, unbefristetes Nutzungsrecht für dessen Kurse ein."
+      en: "The Provider's materials remain the Provider's property and may be used only for assignments under this agreement. If the Instructor creates his own materials for an assignment, he grants the Provider a non-exclusive, perpetual right to use them in the Provider's courses."
+  - heading: {de: "§ 9 Keine Exklusivität", en: "§ 9 No exclusivity"}
+    body:
+      de: "Der Dozent darf auch für andere Auftraggeber tätig sein, auch für andere Bildungsträger."
+      en: "The Instructor may work for other clients, including other training providers."
+  - heading: {de: "§ 10 Laufzeit und Kündigung", en: "§ 10 Term and termination"}
+    body:
+      de: |-
+        1. Der Vertrag beginnt mit Unterzeichnung und läuft auf unbestimmte Zeit.
+        2. Jede Partei kann ihn mit einer Frist von vier Wochen zum Monatsende kündigen; bereits angenommene Einsätze werden noch durchgeführt. Das Recht zur fristlosen Kündigung aus wichtigem Grund bleibt unberührt.
+        3. Kündigungen bedürfen der Textform (E-Mail genügt).
+      en: |-
+        1. This agreement starts on signature and runs for an indefinite period.
+        2. Either party may terminate it with four weeks' notice to the end of a month; assignments already accepted will still be delivered. The right to terminate without notice for good cause remains unaffected.
+        3. Notice must be given in text form (email is sufficient).
+  - heading: {de: "§ 11 Schlussbestimmungen", en: "§ 11 Final provisions"}
+    body:
+      de: "Es gilt deutsches Recht. Änderungen bedürfen der Textform. Ist eine Bestimmung unwirksam, bleibt der Vertrag im Übrigen wirksam. Bei Abweichungen zwischen den Sprachfassungen gilt die deutsche Fassung."
+      en: "German law applies. Changes must be made in text form. If a provision is invalid, the rest of the agreement remains valid. In case of differences between the language versions, the German version prevails."
+signatures: [countersigner, signer]

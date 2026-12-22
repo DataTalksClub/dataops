@@ -1,0 +1,61 @@
+# One-off freelancer agreement: single language, structured parties, a services
+# schedule written as sub-blocks, and a payment-days dropdown the freelancer picks.
+# Issued straight from this file (dataops esign issue), no template needed.
+id: freelancer-agreement
+title: Freelance Services Agreement
+languages: [en]
+layout: single
+parties:
+  countersigner:
+    label: Client
+    signs_as: Client
+    name: Alexey Grigorev
+    legal_form: sole proprietorship
+    brand: DataTalks.Club
+    address:
+      street: Schonensche Str. 13
+      zip: "10439"
+      city: Berlin
+      country: Germany
+    email: alexey@datatalks.club
+    vat_id: DE343190995
+  signer:
+    label: Freelancer
+    signs_as: Freelancer
+    filled_by: signer
+    name: {element: name}
+    email: {element: email}
+    legal_form: null
+    address:
+      street: null
+      zip: null
+      city: null
+      country: null
+    vat_id: {filled_by: signer, required: false, label: VAT ID (if any)}
+elements:
+  - id: payment_days
+    type: dropdown
+    filled_by: signer
+    label: Payment within
+    items:
+      - value: "14 days"
+      - value: "30 days"
+sections:
+  - heading: 1. Parties
+    body: "{{parties}}"
+  - heading: 2. Services
+    body:
+      - The Freelancer delivers the programmes below, each with the listed tasks.
+      - p: "**Programme A: AI Engineering Bootcamp support**"
+      - ul:
+          - Answer participant questions in the learning platform.
+          - Review submitted homework within five working days.
+      - p: "**Programme B: Community events**"
+      - ul:
+          - Host one live Q&A per month.
+          - Prepare a short written summary after each event.
+  - heading: 3. Payment
+    body: The Client pays each invoice within {{payment_days}} of receipt.
+  - heading: 4. Term
+    body: This agreement starts on signature and runs for an indefinite period. Either party may end it with four weeks' notice in text form.
+signatures: [signer, countersigner]

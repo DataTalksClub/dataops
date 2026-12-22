@@ -1,6 +1,6 @@
 /**
  * Inline rendering for Markdown-template agreements on the signing page.
- * Each bracketed UI marker in the agreement source renders at its own
+ * Each element reference of the contract definition renders at its own
  * position in the document flow: an editable input while the student is
  * filling the document in, the submitted value afterwards, a blank rule at
  * an unsigned signature or date marker. There is deliberately no separate
@@ -8,37 +8,56 @@
  */
 import { escapeHtml } from '../../core/html.js';
 
-export const markdownSignerFor = (signers, party) => (
-  (signers || []).find((item) => item.order === (party === 'student' ? 0 : 1))
+export const markdownSignerFor = (signers, role) => (
+  (signers || []).find((item) => item.order === (role === 'signer' ? 0 : 1))
 );
 
-export function markdownSegmentHtml(segment, { details = {}, choices = [], editable = false, viewer = null, signers = [], longDate }) {
+const itemLabel = (item) => {
+  const label = typeof item.label === 'string' ? item.label : '';
+  const data = Object.values(item.data || {});
+  return label || [item.value, ...data].join(' · ');
+};
+
+/** The element a segment references: a declared element, or the data an
+ * item of a dropdown carries (`dropdown.key`, shown as text that follows
+ * the dropdown's selection). */
+const elementFor = (elements, id) => (elements || []).find((item) => item.id === id);
+const derivedFrom = (elements, id) => {
+  const dot = id.lastIndexOf('.');
+  const source = dot > 0 ? elementFor(elements, id.slice(0, dot)) : null;
+  return source?.type === 'dropdown' ? { source, key: id.slice(dot + 1) } : null;
+};
+
+export function markdownSegmentHtml(segment, { details = {}, elements = [], editable = false, viewer = null, signers = [], longDate }) {
   if ('text' in segment) return segment.bold ? '<strong>' + escapeHtml(segment.text) + '</strong>' : escapeHtml(segment.text);
-  if ('field' in segment) {
-    const key = segment.field;
-    // A :fixed field is set by the operator at issue time, not by the
-    // signer: it renders as plain text in every state, exactly as in the
-    // PDF, never as an input.
-    if (segment.fixed || !editable) {
-      return '<span class="contract-sign__md-value">' + escapeHtml(details[key] || '') + '</span>';
+  if ('element' in segment) {
+    const id = segment.element;
+    const element = elementFor(elements, id);
+    const plain = (value) => '<span class="contract-sign__md-value">' + escapeHtml(value || '') + '</span>';
+    if (!element) {
+      const derived = derivedFrom(elements, id);
+      return derived && editable
+        ? '<span class="contract-sign__md-value" data-derive-from="' + escapeHtml(derived.source.id) + '" data-derive-key="' + escapeHtml(derived.key) + '">' + escapeHtml(details[id] || '') + '</span>'
+        : plain(details[id]);
     }
-    const value = key === 'email' ? viewer?.email
-      : (details[key] ?? (key === 'name' && viewer?.name && !viewer.name.includes('@') ? viewer.name : ''));
-    const common = ' class="contract-sign__md-input" name="' + escapeHtml(key) + '" required maxlength="160" value="' + escapeHtml(value || '') + '"';
-    if (key === 'email') return '<input type="email" readonly' + common + '>';
-    // With the option dropdown, tuition follows the chosen option.
-    if (key === 'tuition' && choices.length) return '<input type="text" readonly' + common + '>';
-    return '<input type="text"' + (key === 'name' ? ' autocomplete="name"' : key === 'address' ? ' autocomplete="street-address"' : '') + common + '>';
-  }
-  if ('dropdown' in segment) {
-    if (!editable) {
-      return '<span class="contract-sign__md-value">' + escapeHtml(details.option || '') + '</span>';
+    // An element the sender fills is set at issue time, not by the signer:
+    // it renders as plain text in every state, exactly as in the PDF.
+    if (element.filledBy === 'sender' || !editable) return plain(details[id]);
+    const required = element.required === false ? '' : ' required';
+    if (element.type === 'dropdown') {
+      const items = element.items || [];
+      return '<select class="contract-sign__md-input" name="' + escapeHtml(id) + '"' + required + '>'
+        + (items.length === 1 ? '' : '<option value="">Choose</option>')
+        + items.map((item) => '<option' + (details[id] === item.value ? ' selected' : '') + ' value="'
+          + escapeHtml(item.value) + '">' + escapeHtml(itemLabel(item)) + '</option>').join('')
+        + '</select>';
     }
-    return '<select class="contract-sign__md-input" name="option" required>'
-      + (choices.length === 1 ? '' : '<option value="">Choose your offer</option>')
-      + choices.map(c => '<option' + (details.option === c.option ? ' selected' : '') + ' value="'
-        + escapeHtml(c.option) + '">' + escapeHtml(c.option + ' · ' + c.tuition) + '</option>').join('')
-      + '</select>';
+    const value = id === 'email' ? viewer?.email
+      : (details[id] ?? (id === 'name' && viewer?.name && !viewer.name.includes('@') ? viewer.name : ''));
+    const common = ' class="contract-sign__md-input" name="' + escapeHtml(id) + '"' + required + ' maxlength="400" value="' + escapeHtml(value || '') + '"';
+    if (id === 'email') return '<input type="email" readonly' + common + '>';
+    return '<input type="' + (element.type === 'date' ? 'date' : 'text') + '"'
+      + (id === 'name' ? ' autocomplete="name"' : /address/.test(id) ? ' autocomplete="street-address"' : '') + common + '>';
   }
   if ('signature' in segment) {
     const signer = markdownSignerFor(signers, segment.signature);
@@ -56,7 +75,8 @@ export function markdownSegmentHtml(segment, { details = {}, choices = [], edita
 }
 
 export const markdownBlockHtml = (block, context) => (
-  '<p>' + block.segments.map((segment) => markdownSegmentHtml(segment, context)).join('') + '</p>'
+  '<p' + (block.type === 'li' ? ' class="contract-sign__md-li"' : '') + '>' + (block.type === 'li' ? escapeHtml(block.marker) : '')
+  + block.segments.map((segment) => markdownSegmentHtml(segment, context)).join('') + '</p>'
 );
 
 /** A table row of the agreement: its cells side by side (German left,
@@ -124,8 +144,7 @@ export function markdownBlock(block) {
 /** Plain-text substitution of one segment, for the Download Markdown copy. */
 export function markdownSegmentText(segment, { details = {}, signers = [], longDate }) {
   if ('text' in segment) return segment.bold ? '**' + segment.text + '**' : segment.text;
-  if ('field' in segment) return details[segment.field] || '';
-  if ('dropdown' in segment) return details.option || '';
+  if ('element' in segment) return details[segment.element] || '';
   const signer = markdownSignerFor(signers, segment.signature || segment.date);
   if ('signature' in segment) return signer?.signedAt ? (signer.typedName || signer.name) : '';
   return signer?.signedAt ? longDate(signer.signedAt) : '';
@@ -139,7 +158,7 @@ export function markdownBlockText(block, context) {
     return block.cells.map((cell) => cell.map((item) => markdownBlockText(item, context)).filter(Boolean).join('\n\n')).join('\n\n---\n\n');
   }
   if (context && Array.isArray(block.segments)) {
-    return markdownBlock({ type: 'p', text: block.segments.map((segment) => markdownSegmentText(segment, context)).join('') });
+    return markdownBlock({ type: 'p', text: (block.marker || '') + block.segments.map((segment) => markdownSegmentText(segment, context)).join('') });
   }
   return markdownBlock(block);
 }

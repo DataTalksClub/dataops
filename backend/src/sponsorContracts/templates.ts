@@ -1,52 +1,42 @@
 import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { validContractEmail } from '../db/sponsorContracts';
+import yaml from 'js-yaml';
 import { TABLE_SPONSOR_CRM } from '../db/tableNames';
-import { MAX_CELLS, markdownBlocks, markdownUsedFields } from './markdownTemplate';
+import { definitionTitle, parseDefinition, type ContractDefinition } from './contractDefinition';
+import { legacyDefinition } from './legacyDefinition';
 
-const singleLine = (value: unknown, limit: number) => typeof value === 'string'
-  && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
-
+/** A reusable contract definition, for projects that issue many identical
+ * contracts. A one-off contract does not need one: it is issued straight
+ * from a definition. Templates saved before the YAML format carry their
+ * Markdown `text` and are converted when read (legacyDefinition.ts). */
 export interface ContractTemplate {
   id: string;
   title: string;
-  /** Markdown agreement text with bracketed UI markers (markdownTemplate.ts). */
-  text: string;
-  countersigner: { name: string; email: string };
-  /** Optional feature: the tuition for each option of the option dropdown
-   * (keys are the option numbers). Empty when the template has no dropdown. */
-  tuitionByOption: Record<string, string>;
+  /** The contract definition (contractDefinition.ts). */
+  yaml?: string;
+  /** Pre-YAML templates only. */
+  text?: string;
+  tuitionByOption?: Record<string, string>;
+  countersigner?: { name: string; email: string };
   createdAt: string;
   createdBy: string;
 }
 
 export function parseContractTemplate(id: string, body: Record<string, unknown>, actor: string): ContractTemplate | string {
-  const title = singleLine(body.title, 200);
-  const text = typeof body.text === 'string' ? body.text.replace(/\r\n/g, '\n').trim() : '';
-  const countersigner = body.countersigner as Record<string, unknown> | undefined;
-  const name = singleLine(countersigner?.name, 200);
-  const email = singleLine(countersigner?.email, 254).toLowerCase();
-  const options = body.tuitionByOption;
-  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) return 'tuitionByOption must map option numbers to tuition amounts.';
-  const entries = Object.entries((options || {}) as Record<string, unknown>);
-  if (entries.some(([option, value]) => !/^[A-Za-z0-9]{1,8}$/.test(option) || !singleLine(value, 32))) {
-    return 'tuitionByOption must map option numbers to tuition amounts.';
-  }
-  const tuitionByOption = Object.fromEntries(entries.map(([option, value]) => [option, singleLine(value, 32)]));
-  if (!title || !name || !validContractEmail(email)) return 'Provide a title and a valid countersigner name and email.';
-  if (!text || Buffer.byteLength(text) > 60_000 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text.replace(/\n/g, ''))) {
-    return 'Provide the Markdown agreement text (up to 60 KB) with bracketed UI markers.';
-  }
-  // The text is plain Markdown with bracketed UI markers. The template
-  // declares its own fields and features: no marker is mandatory, anything
-  // that is not a marker renders as literal text, so a mistyped marker stays
-  // visible in the issued document. Two structural limits only: a row pairs
-  // at most two cells, and the option dropdown needs its options.
-  if (markdownBlocks(text).some(block => block.type === 'row' && block.cells.length > MAX_CELLS)) {
-    return 'A row pairs at most ' + MAX_CELLS + ' cells (separated by a ||| line).';
-  }
-  if (markdownUsedFields(text).option && !entries.length) return 'The option dropdown needs tuitionByOption.';
-  return { id, title, text, countersigner: { name, email }, tuitionByOption, createdAt: new Date().toISOString(), createdBy: actor };
+  const definition = parseDefinition(body.yaml);
+  if (typeof definition === 'string') return definition;
+  return { id, title: definitionTitle(definition).slice(0, 200), yaml: body.yaml as string, createdAt: new Date().toISOString(), createdBy: actor };
 }
+
+/** The definition a template stands for. */
+export function templateDefinition(template: ContractTemplate): ContractDefinition {
+  if (template.yaml) return parseDefinition(template.yaml) as ContractDefinition;
+  const choices = Object.keys(template.tuitionByOption || {}).sort().map((n) => ({ option: 'Option ' + n, tuition: template.tuitionByOption![n] }));
+  return legacyDefinition(template.title, template.text || '', choices, template.countersigner || { name: '', email: '' });
+}
+
+/** The YAML text of a template's definition (what a contract snapshots). */
+export const templateYaml = (template: ContractTemplate): string => template.yaml
+  || yaml.dump(templateDefinition(template), { lineWidth: -1, noRefs: true });
 
 const templateKey = (id: string) => ({ PK: 'CONTRACT_TEMPLATE#' + id, SK: 'CONTRACT_TEMPLATE#' + id });
 

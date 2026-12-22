@@ -42,8 +42,10 @@ import { createDealAttachment } from '../db/dealAttachments';
 import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
-import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate } from '../sponsorContracts/templates';
-import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownProofValues, markdownUsedFields, renderMarkdownPdf, type AgreementValues, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
+import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate, templateDefinition, templateYaml, type ContractTemplate } from '../sponsorContracts/templates';
+import { compileDefinition, definitionCountersigner, issueValues, parseDefinition, proofValues, signerDetails, type AgreementValues, type ContractDefinition } from '../sponsorContracts/contractDefinition';
+import { renderDefinitionPdf, type MarkdownSignatures } from '../sponsorContracts/contractPdf';
+import { snapshotDefinition } from '../sponsorContracts/legacyDefinition';
 
 // Kept separate from http.json: also sends Cache-Control: no-store and Referrer-Policy: no-referrer, plus optional extraHeaders.
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
@@ -176,7 +178,7 @@ function signingEmail(contract: Record<string, any>, signer: ContractSigner, url
     const request = ownerApproval
       ? first.name + ' signed "' + contract.document.title + '". It’s your turn to review and sign.'
       : 'Please review and sign "' + contract.document.title + '".'
-        + (contract.templateId ? ' ' + contract.signers[1].name + ' will sign after you.'
+        + (isFormContract(contract) ? ' ' + contract.signers[1].name + ' will sign after you.'
           : contract.document.ownerSigns ? ' The client will sign after you.' : '');
     return {
       subject: (ownerApproval ? 'Ready for your signature: ' : 'DataTalks.Club - signature requested: ') + contract.document.title,
@@ -313,29 +315,14 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   if (reqPath.startsWith('/api/contracts/templates/')) {
     return handleContractTemplate(reqPath, m, event, client, body);
   }
+  if (reqPath === '/api/contracts/issue' && m === 'POST') return issueFromDefinition(client, event, body);
   if (contractId && m === 'PATCH' && contractMatch?.[2] === '/draft') {
     const contract = await getContract(client, contractId);
-    if (!contract?.templateId) return json(404, { error: 'Template copy not found' });
+    if (!contract || !isFormContract(contract)) return json(404, { error: 'Contract draft not found' });
     if (contract.status !== 'draft' || contract.document.source) return json(409, { error: 'This agreement is locked for signing.' });
-    const template = await getContractTemplate(client, contract.templateId);
-    if (!template) return json(409, { error: 'The source template is unavailable.' });
-    const details = body && markdownPrefill(body, template);
-    if (!details) return json(400, { error: PREFILL_ERROR });
-    try {
-      await renderMarkdownPdf(template.title, template.text, details);
-      const updated = await updateContract(client, contract, {
-        studentDetails: details,
-        signers: [
-          { role: 'external', order: 0, name: details.name, email: details.email },
-          { role: 'external-2', order: 1, ...template.countersigner },
-        ],
-      }, { actorId: actor(event), action: 'draft-filled' });
-      return json(200, { ...publicContract(updated), studentDetails: details });
-    } catch (error) {
-      if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
-      if (contractVersionConflict(error)) return json(409, { error: 'The draft changed. Reload it before trying again.' });
-      throw error;
-    }
+    const source = await draftDefinition(client, contract);
+    if (!source) return json(409, { error: 'The source template is unavailable.' });
+    return fillDraft(client, contract, source.definition, body, actor(event));
   }
 
   // Staff: short-lead Statement of Work generated from the knowledge template
@@ -414,10 +401,10 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     if (!contract) return json(404, { error: 'Contract not found', code: 'contract_not_found' });
     const which = query.which === 'draft' ? 'draft' : (contract.signedPdf ? 'signed' : 'draft');
     try {
-      if (which === 'draft' && contract.templateId && !contract.document.source) {
-        const template = await getContractTemplate(client, contract.templateId);
-        if (!template || !contract.studentDetails) return json(409, { error: 'Fill in the draft before downloading a PDF.' });
-        const bytes = await renderMarkdownPdf(template.title, template.text, contract.studentDetails);
+      if (which === 'draft' && isFormContract(contract) && !contract.document.source) {
+        const source = await draftDefinition(client, contract);
+        if (!source || !contract.studentDetails) return json(409, { error: 'Fill in the draft before downloading a PDF.' });
+        const bytes = await renderDefinitionPdf(source.definition, contract.studentDetails);
         return pdfResponse(contract.id, bytes, 'draft', 'attachment');
       }
       return await respondPdf(client, contract, which);
@@ -463,24 +450,23 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     if (contract.status === 'declined') return json(409, { error: 'Contract was declined; create a new contract', code: 'contract_declined' });
     const expiresDays = Number((body || {}).expiresDays || DEFAULT_TOKEN_TTL_DAYS);
     if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
-    if (contract.templateId && contract.status !== 'draft' && !reqPath.endsWith('/resend') && pendingSigner(contract)?.order === 0) {
+    if (isFormContract(contract) && contract.status !== 'draft' && !reqPath.endsWith('/resend') && pendingSigner(contract)?.order === 0) {
       return json(409, { error: 'The student already has an invitation. Use resend to replace it.' });
     }
-    if (contract.templateId && contract.status === 'draft') {
+    if (isFormContract(contract) && contract.status === 'draft') {
       if (!contract.studentDetails) return json(409, { error: 'Fill in the draft before sending it.' });
       if (Date.parse(contract.sendInProgressUntil || '') > Date.now()) return json(409, { error: 'Sending is already in progress.' });
       try {
         const changes: Record<string, unknown> = { sendInProgressUntil: new Date(Date.now() + 120_000).toISOString() };
         if (!contract.document.markdown) {
-          const template = await getContractTemplate(client, contract.templateId);
-          if (!template) return json(409, { error: 'The source template is unavailable.' });
-          // Markdown documents keep their source text and render on demand;
-          // the hash binds the exact text plus the operator prefill.
-          changes.document = { ...contract.document, markdown: true, sourceText: template.text,
-            sha256: sha256Hex(Buffer.from(template.text + '\n' + JSON.stringify(contract.studentDetails))),
-            choices: markdownChoices(template.tuitionByOption) };
-          changes.linkOnly = body?.linkOnly === true ? true : undefined;
+          const source = await draftDefinition(client, contract);
+          if (!source) return json(409, { error: 'The source template is unavailable.' });
+          // A form document snapshots its definition and renders on demand;
+          // the hash binds the exact definition plus the operator prefill.
+          changes.document = { ...contract.document, markdown: true, definition: source.yaml,
+            sha256: sha256Hex(Buffer.from(source.yaml + '\n' + JSON.stringify(contract.studentDetails))) };
         }
+        if (body?.linkOnly === true) changes.linkOnly = true;
         contract = await updateContract(client, contract, changes);
       } catch (error) {
         if (contractVersionConflict(error)) return json(409, { error: 'The draft changed. Reload it before trying again.' });
@@ -638,7 +624,63 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   return json(404, { error: 'Not found' });
 }
 
-const PREFILL_ERROR = 'Provide the signer name and a valid email (not the countersigner\'s), a value for every :fixed field, and a defined option if the template has the option dropdown. Other declared fields may be left empty for the signer to complete.';
+const PREFILL_ERROR = 'Provide the signer name and a valid email (not the countersigner\'s), a value for every element the sender fills, and an item the definition lists for every dropdown given. Elements the signer fills may be left empty.';
+
+/** A contract issued from a definition: a template copy, or a one-off
+ * contract that carries its own definition (no template involved). */
+const isFormContract = (contract: Record<string, any>) => Boolean(contract.templateId || contract.document?.markdown);
+
+/** The definition of a draft or issued form contract: its own snapshot when
+ * it has one, otherwise the template it was copied from. */
+async function draftDefinition(client: DynamoDBDocumentClient, contract: Record<string, any>): Promise<{ definition: ContractDefinition; yaml: string } | undefined> {
+  if (contract.document?.markdown) {
+    const definition = snapshotDefinition(contract.document, contract.signers || []);
+    return { definition, yaml: contract.document.definition || '' };
+  }
+  const template = contract.templateId ? await getContractTemplate(client, contract.templateId) : undefined;
+  return template ? { definition: templateDefinition(template), yaml: templateYaml(template) } : undefined;
+}
+
+/** Fills a draft with the sender's values and records the signers. */
+async function fillDraft(client: DynamoDBDocumentClient, contract: Record<string, any>, definition: ContractDefinition,
+  body: Record<string, unknown> | null, actorId: string): Promise<LambdaResponse> {
+  const details = body && issueValues(body, definition);
+  const countersigner = definitionCountersigner(definition);
+  if (!details) return json(400, { error: PREFILL_ERROR });
+  if (!countersigner) return json(400, { error: 'The definition needs a countersigner: a parties.countersigner with a literal name and email.' });
+  try {
+    await renderDefinitionPdf(definition, details);
+    const updated = await updateContract(client, contract, {
+      studentDetails: details,
+      signers: [
+        { role: 'external', order: 0, name: details.name, email: details.email },
+        { role: 'external-2', order: 1, ...countersigner },
+      ],
+    }, { actorId, action: 'draft-filled' });
+    return json(200, { ...publicContract(updated), studentDetails: details });
+  } catch (error) {
+    if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
+    if (contractVersionConflict(error)) return json(409, { error: 'The draft changed. Reload it before trying again.' });
+    throw error;
+  }
+}
+
+/** A one-off contract straight from a definition, no template: creates the
+ * draft that carries the definition and fills it with the sender's values. */
+async function issueFromDefinition(client: DynamoDBDocumentClient, event: LambdaEvent, body: Record<string, unknown> | null): Promise<LambdaResponse> {
+  if (!body) return json(400, { error: 'Invalid JSON' });
+  const definition = parseDefinition(body.yaml);
+  if (typeof definition === 'string') return json(400, { error: definition });
+  const record = await resolveEsignRecord(client, body.recordId);
+  if (record && 'statusCode' in record) return record;
+  const { title } = compileDefinition(definition);
+  const created = await createContract(client, {
+    kind: 'document', status: 'draft', signers: [],
+    ...(record ? { recordId: record.recordId, recordKind: record.recordKind } : {}),
+    document: { title, filename: 'agreement.pdf', alreadySignedBy: [], ownerSigns: true, markdown: true, definition: body.yaml as string },
+  }, actor(event));
+  return fillDraft(client, created, definition, body, actor(event));
+}
 
 function contractVersionConflict(error: unknown) {
   return ['ConditionalCheckFailedException', 'TransactionCanceledException'].includes((error as Error).name);
@@ -655,7 +697,7 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     const template = parseContractTemplate(id, body, actor(event));
     if (typeof template === 'string') return json(400, { error: template });
     try {
-      await renderMarkdownPdf(template.title, template.text, markdownProofValues(template));
+      await renderDefinitionPdf(templateDefinition(template), proofValues(templateDefinition(template)));
       await saveContractTemplate(client, template);
     } catch (error) {
       if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
@@ -671,10 +713,11 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     // The operator's eyeball pass: render the PDF this template would
     // produce (proof values unless a prefill is given) without issuing
     // anything, so a broken layout is caught before a copy goes out.
-    const details = body && Object.keys(body).length ? markdownPrefill(body, template) : markdownProofValues(template);
+    const definition = templateDefinition(template);
+    const details = body && Object.keys(body).length ? issueValues(body, definition) : proofValues(definition);
     if (!details) return json(400, { error: PREFILL_ERROR });
     try {
-      const bytes = await renderMarkdownPdf(template.title, template.text, details);
+      const bytes = await renderDefinitionPdf(definition, details);
       return pdfResponse(id, bytes, 'preview', 'inline');
     } catch (error) {
       if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
@@ -696,7 +739,7 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     const created = await createContract(client, {
       kind: 'document', templateId: id, status: 'draft', signers: [],
       ...(record ? { recordId: record.recordId, recordKind: record.recordKind } : {}),
-      document: { title: template.title, filename: 'student-agreement.pdf', alreadySignedBy: [], ownerSigns: true },
+      document: { title: template.title, filename: 'agreement.pdf', alreadySignedBy: [], ownerSigns: true },
     }, actor(event));
     return json(201, publicContract(created));
   }
@@ -957,7 +1000,7 @@ async function handleSigningRequest(
           if (current.document.review) {
             return await respondPdf(client, { ...current, document: { ...current.document, source: current.document.review } }, 'draft', disposition);
           }
-          const bytes = await renderMarkdownPdf(current.document.title, current.document.sourceText, current.studentDetails);
+          const bytes = await renderDefinitionPdf(snapshotDefinition(current.document, current.signers || []), current.studentDetails);
           return pdfResponse(contractId, bytes, 'draft', disposition);
         } catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
       }
@@ -979,18 +1022,19 @@ async function handleSigningRequest(
     const agreementBlocks = ownerSigns ? extracted.filter(block => block.type !== 'dl'
       || !block.rows.some(([label, value]) => label === 'Signature' && value === 'Signature')
       || !block.rows.some(([label, value]) => label === 'Date' && value === 'Date')) : extracted;
-    const template = current.document && !current.templateId && studentTemplate(agreementBlocks, current.document.keyTerms?.option);
-    const defaults = !current.templateId && !template && current.document && (ownerSigns || signers.length === 1)
+    const template = current.document && !isFormContract(current) && studentTemplate(agreementBlocks, current.document.keyTerms?.option);
+    const defaults = !isFormContract(current) && !template && current.document && (ownerSigns || signers.length === 1)
       ? await recipientDefaults(await readFile(current.document.source), ownerSigns) : undefined;
-    const markdown = current.document?.markdown ? {
-      choices: current.document.choices || [],
+    const form = current.document?.markdown ? compileDefinition(snapshotDefinition(current.document, current.signers || [])) : undefined;
+    const markdown = form ? {
+      elements: form.elements,
       details: current.document.review?.details || current.studentDetails,
       hash: current.document.review?.sha256,
     } : undefined;
     const pending = pendingSigner(current);
     return json(200, {
       contract: publicContract(current),
-      agreementBlocks: markdown ? markdownBlocks(current.document.sourceText) : (template?.supported ? studentBlocks(agreementBlocks, template, current.document.review?.details) : agreementBlocks),
+      agreementBlocks: form ? form.blocks : (template?.supported ? studentBlocks(agreementBlocks, template, current.document.review?.details) : agreementBlocks),
       ...(markdown && { markdown }),
       ...(template && { student: {
         supported: template.supported, choices: template.choices.map(([option, tuition]: string[]) => ({ option, tuition })),
@@ -1053,7 +1097,7 @@ async function handleSigningRequest(
   if (isSign && contract.templateId && !contract.document?.markdown && !ownerApproval && typedName !== signer.name) {
     return json(400, { error: 'Use the full legal name on the agreement.' });
   }
-  if (!isDecline && contract.document && !contract.templateId) {
+  if (!isDecline && contract.document && !isFormContract(contract)) {
     const source = await readFile(contract.document.source);
     const blocks = await extractPdfAgreementBlocks(source);
     const template = studentTemplate(blocks, contract.document.keyTerms?.option);
@@ -1096,11 +1140,12 @@ async function handleSigningRequest(
   if (contract.document?.markdown) {
     if (isMarkdownDetails) {
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails, markdownUsedFields(contract.document.sourceText));
+      const formDefinition = snapshotDefinition(contract.document, signers);
+      const details = signerDetails(body?.details, formDefinition, signer.email, contract.studentDetails);
       if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {
-        bytes = Buffer.from(await renderMarkdownPdf(contract.document.title, contract.document.sourceText, details));
+        bytes = Buffer.from(await renderDefinitionPdf(formDefinition, details));
       } catch {
         return json(422, { error: 'The details do not fit this document. Shorten long entries or contact the sender.' });
       }
@@ -1230,10 +1275,10 @@ async function handleSigningRequest(
     // Berlin signing dates at the date markers.
     const byOrder = [...nextSigners].sort((a, b) => a.order - b.order);
     const signatures: MarkdownSignatures = {
-      student: { name: byOrder[0].typedName || byOrder[0].name, ink: byOrder[0].ink, date: berlinDate(new Date(byOrder[0].signedAt || now)) },
-      instructor: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) },
+      signer: { name: byOrder[0].typedName || byOrder[0].name, ink: byOrder[0].ink, date: berlinDate(new Date(byOrder[0].signedAt || now)) },
+      countersigner: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) },
     };
-    prepared = Buffer.from(await renderMarkdownPdf(contract.document!.title, contract.document!.sourceText, contract.document!.review.details, signatures));
+    prepared = Buffer.from(await renderDefinitionPdf(snapshotDefinition(contract.document!, nextSigners), contract.document!.review.details, signatures));
   }
   const bytes = contract.document
     ? await renderSignedDocumentPdf(prepared!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })

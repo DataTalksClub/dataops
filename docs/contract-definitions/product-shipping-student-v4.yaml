@@ -1,0 +1,191 @@
+id: product-shipping-student-v4
+title: 'Product Shipping with AI: Student Enrollment, Equity and Advisory Agreement'
+languages:
+  - en
+layout: single
+elements:
+  - id: address
+    type: text
+    filled_by: signer
+  - id: deadline
+    type: date
+    filled_by: sender
+  - id: company
+    type: text
+    filled_by: signer
+  - id: option
+    type: dropdown
+    filled_by: signer
+    items:
+      - value: Option 1
+        data:
+          tuition: US$1,599
+      - value: Option 2
+        data:
+          tuition: US$799
+      - value: Option 3
+        data:
+          tuition: US$100
+signatures: []
+parties:
+  countersigner:
+    name: Alexey Grigorev
+    email: alexey@datatalks.club
+sections:
+  - heading: Student Enrollment, Equity and Advisory Agreement
+    body:
+      - 'Course: Product Shipping with AI: From Idea to Real Users, Cohort 1'
+      - p: 'Course page: https://maven.com/alexey-grigorev/product-shipping'
+        tight: true
+      - 'Effective Date: the date on which the second of the two parties signs.'
+  - heading: Student Details
+    body:
+      - These fields are filled in for each student before the Instructor signs. They are part of this Agreement.
+      - 'Student''s full legal name: {{name}}'
+      - p: 'Student''s address: {{address}}'
+        tight: true
+      - p: 'Student''s email: {{email}}'
+        tight: true
+      - p: 'Selected Option (1, 2 or 3, see Section 3.2): {{option}}'
+        tight: true
+      - p: 'Payment deadline: {{deadline}}'
+        tight: true
+      - p: 'Company already formed for the Course project before signing, if any (name and country, or "none"): {{company}}'
+        tight: true
+  - heading: 1. Parties and Scope
+    body:
+      - '1.1. Instructor: Alexey Grigorev, a sole proprietor (Einzelunternehmer) under German law whose business also trades as DataTalks.Club, Schonensche Straße 13, 10439 Berlin, Germany, email alexey@datatalks.club (the "Instructor").'
+      - '1.2. Student: the person named in the Student Details (the "Student"), admitted to Cohort 1 of the Course to work on a Course project.'
+      - '1.3. Scope: This Agreement covers participation in one of the selected, invite-only application places of Cohort 1 (up to 20 places). It does not apply to direct enrollments bought on Maven at the listed price of US$3,000 without the application. Those carry no equity commitment.'
+  - heading: 2. The Course
+    body:
+      - '2.1. Dates: Cohort 1 runs for ten consecutive weeks without a break, from Monday, 11 January 2027 to Sunday, 21 March 2027 (the "Course").'
+      - '2.2. Live sessions: Ten one-hour live sessions at 17:00 Europe/Berlin:'
+      - ul:
+          - the kickoff on Monday, 11 January 2027;
+          - nine weekly sessions on Tuesdays from 19 January 2027 to 16 March 2027.
+      - '2.3. What is included: Every Option in Section 3 includes the same Course:'
+      - ul:
+          - the Course lessons, with templates and review worksheets. The exact number of lessons is not fixed yet and is not promised;
+          - group office hours in which the Instructor reviews every submitted midterm and final project. Private one-on-one coaching is not included;
+          - 'peer testing: at the midterm and final milestones the Student tests three other participants'' products and receives feedback on their own;'
+          - the Course materials and all Course communication on AI Shipping Labs. Maven is only the checkout for buying the Course. The Student receives a free lifetime AI Shipping Labs main membership (regular price EUR 50 per month), for as long as AI Shipping Labs operates;
+          - recordings of the core teaching sessions, which the Instructor plans to make.
+      - '2.4. Access after the Course: The Student keeps access to the Course materials on AI Shipping Labs for as long as the Student is a member of AI Shipping Labs and AI Shipping Labs continues to operate.'
+      - '2.5. Guests: Guest experts may join but are not promised, and the Course does not depend on any guest.'
+      - '2.6. Certificate: The Course does not include a certificate of completion, and no certificate is promised or issued under this Agreement.'
+      - '2.7. Student''s part: The Student plans around six hours per teaching week (one hour live, about four hours of building and peer testing, about one hour for notes and recordings), submits the midterm and final project, and tests the assigned peer products.'
+      - '2.8. Tool and hosting costs: AI coding assistant subscriptions and cloud services are not part of tuition. The Student chooses and pays for them, typically US$20 to US$500 per month depending on the assistant, usage and the project.'
+      - '2.9. No promise of commercial results: The Instructor teaches and gives feedback with care, but customers, revenue, investment and product-market fit are not guaranteed.'
+  - heading: 3. Tuition and Options
+    body:
+      - '3.1. Terms seen before accepting: The Student confirms that they received these full terms for all three Options before accepting a place or paying.'
+      - '3.2. The three Options:'
+      - 'Option 1: Upfront tuition US$1,599. Equity: None. Advisory and vesting: None. Sections 4 to 6 do not apply.'
+      - 'Option 2: Upfront tuition US$799. Equity, only if a Qualifying Company is formed: 5% of the Qualifying Company. Advisory and vesting, only if a Qualifying Company is formed: the Instructor advises for 45 minutes per month in the first year; 2.5% at formation, 2.5% in 12 equal monthly installments (about 0.2083% per month).'
+      - 'Option 3: Upfront tuition US$100. Equity, only if a Qualifying Company is formed: 10% of the Qualifying Company. Advisory and vesting, only if a Qualifying Company is formed: the Instructor advises for 45 minutes per month in the first year; 5% at formation, 5% in 12 equal monthly installments (about 0.4167% per month).'
+      - '3.3. Selected Option: The Student''s Option and upfront tuition are those named in the Student Details.'
+      - '3.4. Payment: The Student pays the upfront tuition in US dollars through Maven''s checkout, using the personal enrollment link in the offer email, on or before the payment deadline named in the Student Details. If Maven''s checkout must add sales tax or VAT for the Student''s location, it shows that amount before payment. If the tuition is not paid by the deadline, the Instructor may withdraw the offer and give the place to another applicant, and this Agreement then ends without any obligation on either side.'
+      - '3.5. The Option is final: The selected Option is fixed once both parties have signed. It can be changed only if the Instructor and the Student both agree in writing. There is no right to buy out the equity commitment later by paying the difference in tuition.'
+  - heading: 4. Qualifying Company (Options 2 and 3 only)
+    body:
+      - '4.1. Definition: A "Qualifying Company" is a company or other legal entity (for example a GmbH, UG, LLC, Ltd, corporation or registered partnership) that meets both conditions:'
+      - ol:
+          - 'Timing: the Student forms or co-founds the company during the Course or within 12 months after the Course ends, that is between 11 January 2027 and 21 March 2028. This end date applies to every Cohort 1 student, including a Student who stops attending or does not finish the Course.'
+          - 'Connection to the Course: the company commercializes the Course project or a business substantially based on the Course materials. Section 4.3 defines this condition and gives examples.'
+      - '4.2. Course project: The Course project is the product the Student works on during the Course. A later version, a rename or a change of direction is still the Course project if it continues the same product, for example by reusing its code, its users or its core idea.'
+      - '4.3. What counts as substantially based on the Course materials: The connection condition in Section 4.1 is met when the core product or offering of the business reproduces or is built from the Course''s own lessons, templates, worksheets, prompts or recordings. General skills learned in the Course do not by themselves create the connection. Examples that do not count: a business where the Course materials play no material part, such as reselling physical goods, ordinary employment, or selling the Student''s own time as freelance services. The reduced tuition under Options 2 and 3 is given in return for the Instructor taking part in what the Student builds with the Course project and the Course materials in that window.'
+      - '4.4. Revenue without a company: If the Student runs a business connected to the Course project or the Course materials without forming a company, for example as a sole proprietor or freelancer, and the business earns revenue, no share of that revenue and no other payment is owed to the Instructor for it. If the business later moves into a company that the Student forms or co-founds within the window in Section 4.1, that company is a Qualifying Company and Sections 5 and 6 apply to it from its formation.'
+      - '4.5. No revenue share: No share of revenue is owed under this Agreement at any time, and no amount is owed for the sale of a business that is not a Qualifying Company. The Instructor''s only financial interest under Options 2 and 3 is the equity in a Qualifying Company under Section 6. Section 11.4 confirms that this Agreement replaces the revenue-share wording of the original application form.'
+      - '4.6. Companies that already exist: A company or business that already exists when the Course starts is not a Qualifying Company. A company formed before 11 January 2027 does not qualify, even if the Student uses the Course to build, launch or promote that business. The Student names any existing company or business they plan to work on in the Student Details before signing; such a company is handled, if at all, by a separate agreement.'
+      - '4.7. Employer and other restrictions: The Student confirms that, as far as they know, no employment contract, university policy, non-compete or other agreement prevents them from entering this Agreement or from granting the equity in Section 6. If such a restriction appears later, the Student tells the Instructor without delay.'
+      - '4.8. Cofounders and several students in one company: The 5% or 10% is a share of the whole Qualifying Company, not of the Student''s own stake. If the Student forms the company with cofounders, the Student tells them about this Agreement before the company is formed and makes sure the founding documents allow the Instructor''s equity. Cofounders who are not students under this Agreement, and students who chose Option 1, owe the Instructor nothing themselves; the equity is issued by the company and dilutes all shareholders alike. If two or more students under Options 2 and 3 are founders of the same Qualifying Company, the Instructor''s total percentage is the highest of their Options, not the sum: at most 10% of the company. The obligation is shared between those students in proportion to their Options. Example: one founder chose Option 3 (10%), another chose Option 2 (5%), a third student chose Option 1 and a fourth cofounder is not a student. The Instructor receives 10% of the company in total, with the Option 3 student carrying two thirds of the obligation and the Option 2 student one third. There is one Advisory Year for the company, not one per student.'
+      - '4.9. Notice and documents: The Student tells the Instructor in writing within 30 days after forming a Qualifying Company, with the company''s name, country, registration details and ownership table. The parties then sign the equity and advisory documents that put Section 6 into effect, in good faith and within 60 days after that notice. The Qualifying Company pays the costs of issuing the equity, including any notary and registration fees. Each party pays for its own legal and tax advice and its own taxes.'
+  - heading: 5. If No Qualifying Company Is Formed (Options 2 and 3 only)
+    body:
+      - '5.1. If the Student does not form or co-found a Qualifying Company on or before 21 March 2028:'
+      - ul:
+          - the upfront tuition paid (US$799 or US$100) is the Student's entire tuition;
+          - the Student owes no equity, no additional tuition and no other payment; and
+          - Sections 4 and 6 end on that date.
+      - 5.2. Revenue the Student earns without a Qualifying Company, for example as a sole proprietor or freelancer, creates no payment obligation under this Agreement (Section 4.4).
+  - heading: 6. Advisory Role and Equity (Options 2 and 3 only)
+    body:
+      - The equity terms in this Section apply once a Qualifying Company is formed. The advisory role starts at formation.
+      - '6.1. Advisory role: The Instructor joins as an adviser for one year (the "Advisory Year"), starting when the Qualifying Company is formed. The Instructor commits to one 45-minute session per month, twelve sessions in total.'
+      - '6.2. Scheduling: Sessions are video calls at times that suit both sides. The Student or the Qualifying Company proposes dates. A session not used in its month does not carry over. If the Instructor is the one who cannot make a session, it is held as soon as possible, at the latest in the following month. The parties may agree to replace a session with written feedback.'
+      - '6.3. After the Advisory Year: If the business does well, the Instructor may wish to continue as an adviser. Either side may propose this, and the Student and the Qualifying Company will discuss such a proposal in good faith. Any continuation and its terms need a separate written agreement. Neither side is obliged to continue, and no further equity is owed for a continuation unless that agreement says so.'
+      - '6.4. Amount of equity: The total is 5% of the Qualifying Company under Option 2 and 10% under Option 3, calculated on all shares and rights to shares of the company at formation (fully diluted).'
+      - '6.5. Vesting:'
+      - ol:
+          - 'Half at formation: 2.5% under Option 2 or 5% under Option 3 is issued to the Instructor when the Qualifying Company is formed. This half is earned at once and is not subject to return.'
+          - 'Half over the Advisory Year: the other 2.5% or 5% is earned in 12 equal monthly installments, one for each month of the Advisory Year in which the Instructor serves as adviser. An installment is also earned for a month in which no session took place because none was scheduled with the Instructor.'
+      - 'At formation: Option 2 - 2.5%; Option 3 - 5%.'
+      - p: 'After 6 months of advising: Option 2 - 3.75%; Option 3 - 7.5%.'
+        tight: true
+      - p: 'After 12 months of advising: Option 2 - 5%; Option 3 - 10%.'
+        tight: true
+      - The table assumes no dilution.
+      - '6.6. Dilution and expiry: Earned equity has no scheduled expiry. It can be diluted in later financing rounds or share issuances in the same way as the other holders of the same class. The Instructor has no protection against dilution.'
+      - '6.7. Form of the equity: The equity is issued as ordinary (common) shares of the same class the founders hold, with the same rights and restrictions as that class and no special rights: no board seat, no veto and no preference. Transfer restrictions, drag-along and tag-along terms that apply to the founders'' shares apply to the Instructor''s shares in the same way. The Qualifying Company sends the Instructor a short written update at least once a year. If issuing shares directly is not practical in the company''s country, the parties agree an instrument with the same economic result, such as options or virtual shares.'
+      - '6.8. Price: The Instructor pays nothing for the equity beyond the nominal or par value of the shares where the law requires that it be paid. The equity is granted in return for the reduced tuition and the advisory work.'
+      - '6.9. Legal formalities: The documents under Section 4.9 set out how the vesting is carried out in the company''s country, for example by issuing the second half in steps or by issuing it at once with an obligation to return what is not earned. Where the law requires a specific form for issuing or transferring the equity, such as a notarial deed for shares in a German GmbH or UG (Section 15 GmbHG), the parties complete that form.'
+      - '6.10. Company without revenue or funding, or dissolved: The Student''s obligation is to grant equity only. The Student never owes the Instructor cash in place of equity, and there is no obligation to buy the equity back. This holds if the Qualifying Company never earns revenue, never raises funding, or is wound up. If it is wound up during the Advisory Year, the Instructor keeps the equity earned up to then and later installments are not earned.'
+      - '6.11. Ending the advisory role early: The Instructor or the Qualifying Company may end the advisory role during the Advisory Year with 30 days'' written notice. In that case the Instructor keeps all equity earned up to the end date, including the half issued at formation. Installments for later months are not earned. No vesting is accelerated.'
+      - '6.12. Adviser status: The Instructor acts as an independent adviser. The Instructor is not an employee, director, officer or partner of the Qualifying Company and cannot bind it, unless appointed separately in writing. Advisory sessions are general business and product mentoring. They are not legal, tax, accounting or investment advice.'
+  - heading: 7. Intellectual Property and Publicity
+    body:
+      - '7.1. The Student''s project: The Student owns the product, code, designs, content and brand that they bring to the Course or build during it. The Instructor receives no ownership of and no license to the Student''s project. The Instructor''s only interest is the equity in a Qualifying Company under Sections 4 to 6, where Option 2 or 3 applies. What the Student creates with the help of Course templates or prompts belongs to the Student.'
+      - '7.2. Course materials: The Instructor owns the Course curriculum, lessons, slides, recordings, prompts, checklists, worksheets and templates (the "Course Materials"). The Student receives a personal, non-exclusive, non-transferable license to use them to learn and to build their own products. The Student may not resell, republish or share them, share their login, or use them to create a competing course.'
+      - '7.3. Feedback: The Student may freely use any suggestion or feedback from the Instructor or from peers in their product, without payment or credit.'
+      - '7.4. Publicity and Demo Day: The Instructor publishes the Student''s name, the product name, logo and links, or a description of what the Student built and launched - including at a public Demo Day and in recordings, excerpts, demos, posts and case studies - only with the Student''s separate written permission, obtained before the publication. The Instructor does not publish the Student''s personal contact details, non-public financial figures, or other confidential information without the Student''s separate written permission.'
+  - heading: 8. Confidentiality and Data
+    body:
+      - '8.1. Within the cohort: The Student and the Instructor keep confidential the non-public business information, private repositories, test logins and unpublished demos that other participants share in the Course, and use them only for peer testing and discussion in the Course. This obligation lasts until 21 March 2029, two years after the Course ends.'
+      - '8.2. In the advisory role: As adviser, the Instructor keeps the Qualifying Company''s non-public technical, financial and business information confidential during the advisory role and for two years after it ends.'
+      - '8.3. Exceptions: These obligations do not cover information that is or becomes public without a breach, that the recipient developed independently or lawfully received from someone else without restriction, or that must be disclosed by law or by a court.'
+      - '8.4. No employer secrets or real user data: The Student does not put confidential employer information, third parties'' proprietary code or data, real users'' personal data or production secrets into Course submissions or demos, and uses sample or synthetic data for reviews and peer testing.'
+  - heading: 9. Refunds, Withdrawal and Changes
+    body:
+      - '9.1. Maven Guarantee: Tuition paid through Maven is covered by the Maven Guarantee: https://help.maven.com/en/articles/8705540-maven-s-satisfaction-guarantee. For this Course the Student can get a full refund through the end of Week 2, Sunday, 24 January 2027, by emailing support@maven.com. Maven reviews later requests case by case and does not guarantee them. Maven pays refunds to the original payment method, which can take up to 10 business days, and may limit repeated or excessive refund requests. Nothing in this Agreement reduces the Student''s rights under the Maven Guarantee.'
+      - '9.2. Effect of a full refund: If the Student receives a full refund, Course access ends, the license in Section 7.2 ends and this Agreement ends. No tuition and no equity are owed. Sections 8 and 10 to 11 continue to apply.'
+      - '9.3. Leaving or not finishing without a refund: Missing sessions, not submitting projects or leaving the Course after 24 January 2027 does not by itself give a right to a refund. Maven''s case-by-case review remains open to the Student. Without a full refund, this Agreement stays in force, including Sections 4 to 6 for Options 2 and 3.'
+      - '9.4. Removal for serious breach: The Instructor may end the Student''s Course access for a serious breach, such as harassment, redistributing Course Materials or exposing other participants'' confidential information. Refunds in that case are decided under the Maven Guarantee and applicable law. Without a full refund, Sections 4 to 6 stay in force.'
+      - '9.5. Cancellation or changes by the Instructor: The Instructor may reschedule a session for good reason and tells the participants in advance where possible. If the Course does not start, the Student receives a full refund and this Agreement ends. If sessions are cancelled and not rescheduled so that the Course is not delivered in full, the Student may claim a full or partial refund as the Maven Guarantee provides.'
+      - '9.6. Direct payment: If the Instructor and the Student agree in writing that tuition is paid to the Instructor by invoice and not through Maven, the Maven Guarantee does not apply. The Instructor then gives the same rights himself: a full refund on written request to alexey@datatalks.club through Sunday, 24 January 2027, paid to the original payment method within 10 business days; a case-by-case review of later requests; and, under Section 9.5, a refund of the share of tuition that matches the sessions not delivered.'
+      - '9.7. Consumer rights: If the Student is a consumer and the law gives them a right of withdrawal or other mandatory rights, those rights apply in addition to this Section.'
+  - heading: 10. Liability
+    body:
+      - '10.1. Standard of care: The Instructor delivers the Course and any advisory sessions with reasonable care and skill. The Instructor does not promise a particular commercial result (Section 2.9).'
+      - '10.2. Unlimited liability: The Instructor is liable without limit for intent and gross negligence, for injury to life, body or health, for fraudulent concealment, and wherever mandatory law does not allow liability to be limited.'
+      - '10.3. Slight negligence: For slight negligence the Instructor is liable only for a breach of an essential obligation, meaning an obligation whose fulfilment makes the proper performance of this Agreement possible and on which the Student may regularly rely. In that case liability is limited to the damage that was foreseeable and typical for this kind of agreement when it was signed. Otherwise liability for slight negligence is excluded.'
+      - '10.4. Same limits for the Student: Sections 10.2 and 10.3 apply in the same way to the Student''s liability to the Instructor.'
+  - heading: 11. General Terms
+    body:
+      - '11.1. Governing law: German law applies, without its conflict-of-law rules and without the UN Convention on Contracts for the International Sale of Goods (CISG). If the Student is a consumer, they keep the protection of the mandatory consumer law of the country where they habitually live.'
+      - '11.2. Courts: If the Student is a merchant, or has no general place of jurisdiction in Germany, the courts of Berlin, Germany have jurisdiction. A Student who is a consumer keeps the right to sue and be sued in the courts that mandatory law gives them.'
+      - '11.3. Relationship: This Agreement does not create an employment relationship, partnership, joint venture or agency between the Instructor and the Student.'
+      - '11.4. Entire agreement and Maven''s terms: This Agreement is the whole agreement between the Instructor and the Student about Cohort 1 participation, tuition, equity and advising. It replaces earlier descriptions of the application options, including the revenue-share wording of the original application form. The Student''s use of the Maven platform remains subject to Maven''s Terms of Service (https://maven.com/terms) and Privacy Policy (https://maven.com/privacy).'
+      - '11.5. Changes and invalid terms: Changes to this Agreement must be agreed by both parties in writing; email is enough. If a term is invalid or unenforceable, the rest remains in force and the invalid term is replaced by the valid rule closest to what the parties intended.'
+      - '11.6. Electronic signature: This Agreement may be signed in counterparts and electronically. The Instructor signs the PDF, and the Student signs it through the Instructor''s e-signing service (DataOps e-sign), which creates a simple electronic signature within the meaning of Regulation (EU) No 910/2014 (eIDAS) with an audit record. Both parties accept this as binding. A stricter legal form that applies when equity in a particular Qualifying Company is issued (Section 6.9) is completed separately at that time.'
+  - heading: 12. Signatures
+    body:
+      - By signing, each party confirms that they have read and agree to this Agreement, including the Option named in the Student Details.
+      - Instructor
+      - p: 'Name: Alexey Grigorev'
+        tight: true
+      - p: 'Email: alexey@datatalks.club'
+        tight: true
+      - p: 'Date: {{date.countersigner}}'
+        tight: true
+      - p: 'Signature: {{signature.countersigner}}'
+        tight: true
+      - Student
+      - p: 'Full legal name: {{name}}'
+        tight: true
+      - p: 'Selected Option: {{option}}'
+        tight: true
+      - p: 'Date: {{date.signer}}'
+        tight: true
+      - p: 'Signature: {{signature.signer}}'
+        tight: true

@@ -722,3 +722,5 @@
 .contract-sign__md-hint {
   color: var(--dk-text-muted);
 }
+
+.contract-sign__md-li { padding-left: 1rem; }

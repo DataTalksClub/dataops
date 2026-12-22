@@ -671,51 +671,54 @@ describe('esign request', () => {
     });
   }
 
-  it('creates an independent editable copy and signs its Markdown agreement in order', async () => {
+  it('creates an independent editable copy and signs its YAML-defined agreement in order', async () => {
     const endpoint = '/api/contracts/templates/student-agreement-test';
-    const template = {
-      title: 'Test Student Agreement',
-      text: [
-        'Student Details',
-        '',
-        'Full legal name: [field:name]',
-        'Full address: [field:address]',
-        'Email: [field:email]',
-        'Course project: [field:project]',
-        'Selected Option: [dropdown:option]',
-        'Payment deadline: [field:deadline:fixed]',
-        'Existing company: [field:company]',
-        '',
-        '1. Scope',
-        '',
-        'Test agreement.',
-        '',
-        '12. Signatures',
-        '',
-        'Student',
-        '',
-        'Full legal name: [field:name]',
-        'Selected Option: [dropdown:option]',
-        'Date: [date:student]',
-        'Signature: [signature:student]',
-        '',
-        'Instructor',
-        '',
-        'Date: [date:instructor]',
-        'Signature: [signature:instructor]',
-      ].join('\n'),
-      countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
-      tuitionByOption: { '1': 'US$15', '2': 'US$10', '3': 'US$5' },
-    };
-    // Marker content never blocks a save: retired-format text and a text
-    // with no markers at all are accepted as plain Markdown. (The template
-    // above itself carries no [field:tuition] line and still issues/signs.)
-    const bracesEndpoint = endpoint + '-braces';
-    assert.equal((await invoke('PUT', bracesEndpoint, { ...template, text: 'Name: {{name}}' })).statusCode, 201);
-    assert.equal((await invoke('DELETE', bracesEndpoint)).statusCode, 200);
-    const plainEndpoint = endpoint + '-plain';
-    assert.equal((await invoke('PUT', plainEndpoint, { ...template, text: 'Student Details\n\nNo markers here.' })).statusCode, 201);
-    assert.equal((await invoke('DELETE', plainEndpoint)).statusCode, 200);
+    const yamlText = [
+      'title: Test Student Agreement',
+      'parties:',
+      '  countersigner: {name: Esign Tester, email: staff@example.test}',
+      'elements:',
+      '  - {id: address, filled_by: signer}',
+      '  - {id: project, filled_by: signer}',
+      '  - {id: deadline, type: date, filled_by: sender}',
+      '  - {id: company, filled_by: signer}',
+      '  - id: option',
+      '    type: dropdown',
+      '    filled_by: signer',
+      '    items:',
+      '      - {value: Option 1, data: {tuition: US$15}}',
+      '      - {value: Option 2, data: {tuition: US$10}}',
+      '      - {value: Option 3, data: {tuition: US$5}}',
+      'sections:',
+      '  - heading: Student Details',
+      '    body: |-',
+      '      Full legal name: {{name}}',
+      '      Full address: {{address}}',
+      '      Email: {{email}}',
+      '      Course project: {{project}}',
+      '      Selected Option: {{option}}',
+      '      Payment deadline: {{deadline}}',
+      '      Existing company: {{company}}',
+      '  - heading: 1. Scope',
+      '    body: Test agreement.',
+      '  - heading: 12. Signatures',
+      '    body:',
+      '      - Student',
+      '      - {p: "Full legal name: {{name}}", tight: true}',
+      '      - {p: "Selected Option: {{option}}", tight: true}',
+      '      - {p: "Date: {{date.signer}}", tight: true}',
+      '      - {p: "Signature: {{signature.signer}}", tight: true}',
+      '      - Instructor',
+      '      - {p: "Date: {{date.countersigner}}", tight: true}',
+      '      - {p: "Signature: {{signature.countersigner}}", tight: true}',
+    ].join('\n');
+    const template = { yaml: yamlText };
+    // Shape is never validated: a bare definition is accepted, not-YAML is not.
+    const bareEndpoint = endpoint + '-bare';
+    assert.equal((await invoke('PUT', bareEndpoint, { yaml: 'title: Bare' })).statusCode, 201);
+    assert.equal((await invoke('DELETE', bareEndpoint)).statusCode, 200);
+    assert.equal((await invoke('PUT', bareEndpoint, { yaml: 'title: [unclosed' })).statusCode, 400);
+    assert.equal((await invoke('PUT', bareEndpoint, { text: 'Markdown is no longer accepted' })).statusCode, 400);
     const created = await invoke('PUT', endpoint, template);
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(data(created).state, 'ready');
@@ -728,19 +731,19 @@ describe('esign request', () => {
     assert.equal((await invoke('POST', base + '/send')).statusCode, 409);
     const prefill = {
       name: 'Éva Test', address: '', email: TEST_SIGNER, project: 'Demo project',
-      option: '2', deadline: '2027-01-05', company: 'none',
+      option: 'Option 2', deadline: '2027-01-05', company: 'none',
     };
-    assert.equal((await invoke('PATCH', base + '/draft', { ...prefill, address: 'Example Straße 1, Berlin', tuition: 'US$5' })).statusCode, 400);
+    assert.equal((await invoke('PATCH', base + '/draft', { ...prefill, option: 'Option 9' })).statusCode, 400);
     // The address may be left empty at issue time; the student completes it.
     const filled = await invoke('PATCH', base + '/draft', prefill);
     assert.equal(filled.statusCode, 200, filled.body);
-    assert.equal(data(filled).studentDetails.tuition, 'US$10');
+    assert.equal(data(filled).studentDetails['option.tuition'], 'US$10');
     assert.equal(data(filled).studentDetails.address, '');
     assert.equal((await invoke('GET', base + '/pdf?which=draft')).statusCode, 200);
     const edited = await invoke('PATCH', base + '/draft', { ...prefill, project: 'Updated project' });
     assert.equal(edited.statusCode, 200, edited.body);
     assert.deepEqual(data(await invoke('POST', endpoint + '/copy')).signers, []);
-    assert.equal(data(await invoke('GET', endpoint)).text, template.text);
+    assert.equal(data(await invoke('GET', endpoint)).yaml, yamlText);
     assert.equal(sentMail.length, count);
 
     const sent = await invoke('POST', base + '/send');
@@ -750,7 +753,7 @@ describe('esign request', () => {
     const stored = await getContract(client, contract.id);
     assert.equal(stored?.document.markdown, true);
     assert.equal(stored?.document.source, undefined);
-    assert.equal(typeof stored?.document.sourceText, 'string');
+    assert.equal(stored?.document.definition, yamlText);
     assert.deepEqual(Object.keys(signingUrls), ['external']);
     assert.equal(sentMail.length, count + 2, 'student invitation and countersigner status notice');
     assert.equal((await invoke('PATCH', base + '/draft', prefill)).statusCode, 409);
@@ -762,13 +765,12 @@ describe('esign request', () => {
     assert.equal(review.student, undefined);
     assert.equal(review.recipientDetails, undefined);
     // The fields ride inside the agreement blocks, at their marker positions.
-    assert.deepEqual(review.markdown.choices, [
-      { option: 'Option 1', tuition: 'US$15' }, { option: 'Option 2', tuition: 'US$10' }, { option: 'Option 3', tuition: 'US$5' },
-    ]);
+    assert.deepEqual(review.markdown.elements.find((element: any) => element.id === 'option').items.map((item: any) => item.data.tuition), ['US$15', 'US$10', 'US$5']);
+    assert.equal(review.markdown.elements.find((element: any) => element.id === 'deadline').filledBy, 'sender');
     assert.equal(review.markdown.details.project, 'Updated project');
     assert.equal(review.markdown.details.address, '');
     const segmentBlock = review.agreementBlocks.find((block: any) => Array.isArray(block.segments)
-      && block.segments.some((segment: any) => segment.field === 'address'));
+      && block.segments.some((segment: any) => segment.element === 'address'));
     assert.ok(segmentBlock, 'a block carries the address field inline');
     assert.ok(segmentBlock.segments.some((segment: any) => segment.text?.includes('Full address')));
     const prefillPdf = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + token)).body, 'base64');
@@ -781,8 +783,8 @@ describe('esign request', () => {
       name: 'Éva Testova', address: 'Example Straße 1, Berlin', email: TEST_SIGNER, project: 'Final project',
       option: 'Option 2', deadline: '2027-01-05', company: 'none',
     };
+    // Signing needs an email the invitation was sent to: a different one is ignored, the invited one is used.
     assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, address: '' } })).statusCode, 400);
-    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, email: 'other@example.test' } })).statusCode, 400);
     // The student cannot move the payment deadline: a submitted deadline is
     // ignored, and the stored details keep the issue-time deadline.
     const tampered = await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, deadline: '2027-03-01' } });
@@ -833,37 +835,45 @@ describe('esign request', () => {
 
   it('issues and signs a bilingual two-column agreement with no options and a signer-completed tax number', async () => {
     const endpoint = '/api/contracts/templates/bilingual-agreement-test';
-    const template = {
-      title: 'Test Honorarvertrag / Test Freelance Agreement',
-      text: [
-        '# § 1 Vertragsparteien', '**Auftragnehmer:** [field:name], E-Mail [field:email]', 'Anschrift: [field:address]',
-        'Steuernummer: [field:taxNumber]', '|||',
-        '# § 1 Parties', '**Contractor:** [field:name], email [field:email]', 'Address: [field:address]', 'Tax number: [field:taxNumber]', '===',
-        '# § 4 Vergütung', '75 EUR pro Zeitstunde.', '|||', '# § 4 Fee', 'EUR 75 per clock hour.', '===',
-        'Ort, Datum: [date:student]', '[signature:student]', '|||', 'Place, date: [date:instructor]', '[signature:instructor]',
-      ].join('\n'),
-      countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
-    };
+    const yamlText = [
+      'title: Test Honorarvertrag / Test Freelance Agreement',
+      'languages: [de, en]',
+      'layout: columns',
+      'parties:',
+      '  countersigner: {name: Esign Tester, email: staff@example.test, label: {de: Auftraggeber, en: Client}}',
+      '  signer:',
+      '    label: {de: Auftragnehmer, en: Contractor}',
+      '    name: {element: name}',
+      '    email: {element: email}',
+      '    address: {filled_by: signer, label: {de: Anschrift, en: Address}}',
+      '    tax_id: {filled_by: signer, label: {de: Steuernummer, en: Tax number}}',
+      'sections:',
+      '  - heading: {de: "§ 1 Vertragsparteien", en: "§ 1 Parties"}',
+      '    body: {de: "{{parties}}", en: "{{parties}}"}',
+      '  - heading: {de: "§ 4 Vergütung", en: "§ 4 Fee"}',
+      '    body: {de: 75 EUR pro Zeitstunde., en: EUR 75 per clock hour.}',
+      'signatures: [countersigner, signer]',
+    ].join('\n');
+    const template = { yaml: yamlText };
     const created = await invoke('PUT', endpoint, template);
     assert.equal(created.statusCode, 201, created.body);
-    assert.equal((await invoke('PUT', endpoint + '-pair', { ...template, text: 'a\n|||\nb\n|||\nc' })).statusCode, 400);
-    const preview = await invoke('POST', endpoint + '/preview', {});
+        const preview = await invoke('POST', endpoint + '/preview', {});
     assert.equal(preview.statusCode, 200, preview.body);
     const copy = await invoke('POST', endpoint + '/copy');
     assert.equal(copy.statusCode, 201, copy.body);
     const base = '/api/contracts/' + data(copy).id;
     const filled = await invoke('PATCH', base + '/draft', { name: 'Robin Test', email: TEST_SIGNER });
     assert.equal(filled.statusCode, 200, filled.body);
-    assert.deepEqual(data(filled).studentDetails, { name: 'Robin Test', email: TEST_SIGNER, address: '', taxNumber: '' });
+    assert.deepEqual(data(filled).studentDetails, { name: 'Robin Test', email: TEST_SIGNER, 'signer.address': '', 'signer.tax_id': '' });
     const sent = await invoke('POST', base + '/send');
     assert.equal(sent.statusCode, 200, sent.body);
     const token = new URL(data(sent).signingUrls.external).searchParams.get('token');
     const page = data(await invoke('GET', base + '/signing?token=' + token));
-    assert.deepEqual(page.markdown.choices, []);
+    assert.equal(page.markdown.elements.some((element: any) => element.type === 'dropdown'), false);
     assert.equal(page.agreementBlocks.filter((block: any) => block.type === 'row').length, 3);
     const ink = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
-    const submitted = { name: 'Robin Test', email: TEST_SIGNER, address: 'Musterweg 1, Berlin', taxNumber: '12/345/67890' };
-    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, taxNumber: '' } })).statusCode, 400);
+    const submitted = { name: 'Robin Test', email: TEST_SIGNER, 'signer.address': 'Musterweg 1, Berlin', 'signer.tax_id': '12/345/67890' };
+    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, 'signer.tax_id': '' } })).statusCode, 400);
     const saved = await invoke('POST', base + '/markdown-details', { token, details: submitted });
     assert.equal(saved.statusCode, 200, saved.body);
     const reviewHash = data(saved).sha256;
@@ -887,5 +897,36 @@ describe('esign request', () => {
       else process.env.E2E_TEMPLATE_ACTOR_ID = before;
     }
     assert.equal((await invoke('DELETE', endpoint)).statusCode, 200);
+  });
+
+  it('issues a one-off contract straight from a definition, with no template', async () => {
+    const yamlText = [
+      'title: One-off Freelance Agreement',
+      'parties:',
+      '  countersigner: {name: Esign Tester, email: staff@example.test}',
+      '  signer: {name: {element: name}, tax_id: {filled_by: signer, required: false}}',
+      'sections:',
+      '  - heading: Services',
+      '    body: "Contractor {{name}}, tax number {{signer.tax_id}}."',
+      'signatures: [signer, countersigner]',
+    ].join('\n');
+    assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: 'title: [unclosed', name: 'A', email: TEST_SIGNER })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: 'title: No countersigner', name: 'A', email: TEST_SIGNER })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: yamlText, name: 'Vee Example', email: 'staff@example.test' })).statusCode, 400);
+    const issued = await invoke('POST', '/api/contracts/issue', { yaml: yamlText, name: 'Vee Example', email: TEST_SIGNER });
+    assert.equal(issued.statusCode, 200, issued.body);
+    const base = '/api/contracts/' + data(issued).id;
+    assert.equal(data(issued).status, 'draft');
+    assert.equal(data(issued).templateId, undefined);
+    assert.equal((await invoke('GET', base + '/pdf?which=draft')).statusCode, 200);
+    const sent = await invoke('POST', base + '/send', { linkOnly: true });
+    assert.equal(sent.statusCode, 200, sent.body);
+    const stored = await getContract(client, data(issued).id);
+    assert.equal(stored?.document.definition, yamlText);
+    assert.equal(stored?.linkOnly, true);
+    const token = new URL(data(sent).signingUrls.external).searchParams.get('token');
+    const page = data(await invoke('GET', base + '/signing?token=' + token));
+    assert.equal(page.markdown.details.name, 'Vee Example');
+    assert.ok(page.agreementBlocks.length > 0);
   });
 });

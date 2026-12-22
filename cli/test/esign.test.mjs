@@ -86,18 +86,38 @@ test("esign template-preview posts the prefill and saves the rendered PDF", asyn
 
 test("template copies can be filled before starting signature collection", async () => {
   const detailsFile = join(dir, "student.json");
-  const details = { name: "Test Student", email: "student@example.test", option: "2" };
+  const details = { name: "Test Student", email: "student@example.test", option: "Option 2" };
   writeFileSync(detailsFile, JSON.stringify(details));
   const calls = fakePortal({
     "POST /api/contracts/templates/course/copy": { status: 201, body: { id: "draft-1", status: "draft" } },
-    "PATCH /api/contracts/draft-1/draft": { id: "draft-1", status: "draft", studentDetails: { ...details, tuition: "US$799" } },
+    "PATCH /api/contracts/draft-1/draft": { id: "draft-1", status: "draft", studentDetails: { ...details, "option.tuition": "US$799" } },
     "POST /api/contracts/draft-1/send": { contract: { id: "draft-1", status: "sent", linkOnly: true } },
   });
   const draft = await esign.copy({ _: ["course"], record: "tuition-1", json: true }, io);
   const filled = await esign.fill({ _: [draft.id, detailsFile], json: true }, io);
-  assert.equal(filled.studentDetails.tuition, "US$799");
+  assert.equal(filled.studentDetails["option.tuition"], "US$799");
   await assert.rejects(() => esign.send({ _: [draft.id], json: true }, io), /--send or --link/);
   const result = await esign.send({ _: [draft.id], link: true, json: true }, io);
   assert.equal(result.contract.status, "sent");
   assert.deepEqual(calls.map(call => call.body), [{ recordId: "tuition-1" }, details, { linkOnly: true }]);
+});
+
+test("esign issue posts the YAML definition with the details, no template involved", async () => {
+  const definitionFile = join(dir, "agreement.yaml");
+  const detailsFile = join(dir, "details.json");
+  writeFileSync(definitionFile, "title: One-off\nparties:\n  countersigner: {name: A B, email: a@example.test}\n");
+  writeFileSync(detailsFile, JSON.stringify({ name: "Test Signer", email: "signer@example.test" }));
+  const calls = fakePortal({
+    "POST /api/contracts/issue": { id: "oneoff-1", status: "draft", signers: [] },
+    "PUT /api/contracts/templates/one-off": { id: "one-off", state: "ready", title: "One-off" },
+  });
+  const issued = await esign.issue({ _: [definitionFile, detailsFile], record: "deal-1", json: true }, io);
+  assert.equal(issued.id, "oneoff-1");
+  assert.deepEqual(calls[0].body, {
+    name: "Test Signer", email: "signer@example.test", recordId: "deal-1",
+    yaml: "title: One-off\nparties:\n  countersigner: {name: A B, email: a@example.test}\n",
+  });
+  await esign.templateCreate({ _: ["one-off", definitionFile], json: true }, io);
+  assert.equal(typeof calls[1].body.yaml, "string");
+  assert.deepEqual(Object.keys(calls[1].body), ["yaml"]);
 });

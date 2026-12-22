@@ -390,18 +390,25 @@ test("markdown template renders its fields inline inside the agreement text", as
   const blocks = [
     { type: "h3", text: "Student Enrollment, Equity and Advisory Agreement" },
     { type: "h4", text: "Student Details" },
-    { type: "p", segments: [{ text: "Full legal name: " }, { field: "name" }] },
-    { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
-    { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
-    { type: "p", segments: [{ text: "Upfront tuition: " }, { field: "tuition" }] },
-    { type: "p", segments: [{ text: "Payment deadline: " }, { field: "deadline", fixed: true }] },
-    { type: "p", segments: [{ text: "Signature: " }, { signature: "student" }] },
+    { type: "p", segments: [{ text: "Full legal name: " }, { element: "name" }] },
+    { type: "p", segments: [{ text: "Full address: " }, { element: "address" }] },
+    { type: "p", segments: [{ text: "Selected Option: " }, { element: "option" }] },
+    { type: "p", segments: [{ text: "Upfront tuition: " }, { element: "option.tuition" }] },
+    { type: "p", segments: [{ text: "Payment deadline: " }, { element: "deadline" }] },
+    { type: "p", segments: [{ text: "Signature: " }, { signature: "signer" }] },
   ];
   const markdown = {
-    choices: [{ option: "Option 1", tuition: "US$1,599" }, { option: "Option 2", tuition: "US$799" }],
+    elements: [
+      { id: "name", type: "text", filledBy: "signer", required: true },
+      { id: "email", type: "text", filledBy: "sender", required: true },
+      { id: "address", type: "text", filledBy: "signer", required: true },
+      { id: "deadline", type: "date", filledBy: "sender", required: true },
+      { id: "option", type: "dropdown", filledBy: "signer", required: true, items: [
+        { value: "Option 1", data: { tuition: "US$1,599" } }, { value: "Option 2", data: { tuition: "US$799" } }] },
+    ],
     details: {
-      name: "Test Student", address: "", email: SIGNER.email, project: "Demo project",
-      option: "Option 2", tuition: "US$799", deadline: "2027-01-05", company: "none",
+      name: "Test Student", address: "", email: SIGNER.email,
+      option: "Option 2", "option.tuition": "US$799", deadline: "2027-01-05",
     },
   };
   const page = harness({ blocks, markdown });
@@ -417,7 +424,8 @@ test("markdown template renders its fields inline inside the agreement text", as
   assert.ok(html.indexOf('name="name"') > docIndex, "name input inside the document flow");
   assert.ok(html.indexOf('name="option"') > docIndex, "option select inside the document flow");
   assert.match(html, /<select class="contract-sign__md-input" name="option" required>/);
-  assert.match(html, /<input type="text" readonly class="contract-sign__md-input" name="tuition" required/);
+  // Data an item of the dropdown carries follows the selection as text.
+  assert.match(html, /data-derive-from="option" data-derive-key="tuition">US\$799</);
   // The payment deadline is static text in the flow, never an input.
   assert.doesNotMatch(html, /name="deadline"/);
   assert.doesNotMatch(html, /type="date"/);
@@ -444,22 +452,29 @@ test("markdown template renders its fields inline inside the agreement text", as
 test("markdown signing saves the details first, then signs against their hash", async () => {
   const blocks = [
     { type: "h3", text: "Student Enrollment, Equity and Advisory Agreement" },
-    { type: "p", segments: [{ text: "Full legal name: " }, { field: "name" }] },
-    { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
-    { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
+    { type: "p", segments: [{ text: "Full legal name: " }, { element: "name" }] },
+    { type: "p", segments: [{ text: "Full address: " }, { element: "address" }] },
+    { type: "p", segments: [{ text: "Selected Option: " }, { element: "option" }] },
   ];
   const markdown = {
-    choices: [{ option: "Option 1", tuition: "US$1,599" }, { option: "Option 2", tuition: "US$799" }],
+    elements: [
+      { id: "name", type: "text", filledBy: "signer", required: true },
+      { id: "email", type: "text", filledBy: "sender", required: true },
+      { id: "address", type: "text", filledBy: "signer", required: true },
+      { id: "deadline", type: "date", filledBy: "sender", required: true },
+      { id: "option", type: "dropdown", filledBy: "signer", required: true, items: [
+        { value: "Option 1", data: { tuition: "US$1,599" } }, { value: "Option 2", data: { tuition: "US$799" } }] },
+    ],
     details: {
-      name: "Test Student", address: "", email: SIGNER.email, project: "",
-      option: "Option 2", tuition: "US$799", deadline: "2027-01-05", company: "none",
+      name: "Test Student", address: "", email: SIGNER.email,
+      option: "Option 2", "option.tuition": "US$799", deadline: "2027-01-05",
     },
   };
   const page = harness({ blocks, markdown });
   await page.start();
   const submitted = {
     name: "Test Student", address: "1 Sample Street", email: SIGNER.email,
-    option: "Option 2", tuition: "US$799", company: "none",
+    option: "Option 2",
   };
   const RealFormData = globalThis.FormData;
   globalThis.FormData = class {
@@ -491,19 +506,24 @@ test("reopening a signed agreement keeps one download, even without signer metad
   }
 });
 
-test("paired rows render side by side, a signer-completed field is an input and a fixed one is text", async () => {
+test("paired rows render side by side, a signer-completed element is an input and a sender-filled one is text", async () => {
   const { markdownBlockHtml, markdownBlockText, markdownRowHtml } = await import("../src/surfaces/operations/contract-sign-markdown.js");
   const row = { type: "row", gap: false, cells: [
-    [{ type: "p", gap: false, segments: [{ text: "Steuernummer: " }, { field: "taxNumber" }, { text: " ", bold: true }, { field: "rate", fixed: true }] }],
-    [{ type: "p", gap: false, text: "English" }],
+    [{ type: "p", gap: false, segments: [{ text: "Steuernummer: " }, { element: "signer.tax_id" }, { text: " ", bold: true }, { element: "rate" }] }],
+    [{ type: "li", marker: "- ", gap: false, segments: [{ text: "English" }] }],
   ] };
-  const context = { details: { taxNumber: "", rate: "75 EUR" }, editable: true, signers: [], longDate: String };
+  const elements = [
+    { id: "signer.tax_id", type: "text", filledBy: "signer", required: false },
+    { id: "rate", type: "text", filledBy: "sender", required: true },
+  ];
+  const context = { details: { "signer.tax_id": "", rate: "75 EUR" }, elements, editable: true, signers: [], longDate: String };
   const html = markdownRowHtml(row, (block) => block.segments ? markdownBlockHtml(block, context) : "<p>" + block.text + "</p>");
-  assert.match(html, /^<div class="contract-sign__md-row"><div class="contract-sign__md-cell">.*<\/div><div class="contract-sign__md-cell"><p>English<\/p><\/div><\/div>$/);
-  assert.match(html, /<input type="text" class="contract-sign__md-input" name="taxNumber"/);
+  assert.match(html, /^<div class="contract-sign__md-row"><div class="contract-sign__md-cell">.*<\/div><div class="contract-sign__md-cell"><p class="contract-sign__md-li">- English<\/p><\/div><\/div>$/);
+  // Optional (required: false) means no required attribute.
+  assert.match(html, /<input type="text" class="contract-sign__md-input" name="signer.tax_id" maxlength="400" value="">/);
   assert.doesNotMatch(html, /name="rate"/);
   assert.match(html, /<strong> <\/strong>/);
   assert.match(html, /<span class="contract-sign__md-value">75 EUR<\/span>/);
-  assert.equal(markdownBlockText(row, { details: { taxNumber: "123", rate: "75 EUR" }, signers: [], longDate: String }),
-    "Steuernummer: 123** **75 EUR\n\n---\n\nEnglish");
+  assert.equal(markdownBlockText(row, { details: { "signer.tax_id": "123", rate: "75 EUR" }, signers: [], longDate: String }),
+    "Steuernummer: 123** **75 EUR\n\n---\n\n- English");
 });

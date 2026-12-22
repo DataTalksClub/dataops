@@ -70,20 +70,31 @@ test('a signing request opens by its address with the signer it waits for and it
   const title = `Synthetic agreement ${tag}`;
   // Issued from a Markdown template: the uploaded-PDF creation flow is gone.
   const templateId = `e2e-signing-${tag}`;
-  const template = await request.put(`/api/contracts/templates/${templateId}`, { data: {
-    title,
-    text: [title, '', 'Student Details', '', 'Student: [field:name]', 'Selected Option: [dropdown:option]', '',
-      'Signed: [signature:student] Date: [date:student]', 'Countersigned: [signature:instructor] Date: [date:instructor]'].join('\n'),
-    countersigner: { name: 'Alexey Grigorev (DataTalks.Club)', email: 'alexey@datatalks.club' },
-    tuitionByOption: { '1': 'US$1,599', '2': 'US$799', '3': 'US$100' },
-  } });
+  const template = await request.put(`/api/contracts/templates/${templateId}`, { data: { yaml: [
+    `title: ${title}`,
+    'parties:',
+    '  countersigner: {name: Alexey Grigorev (DataTalks.Club), email: alexey@datatalks.club}',
+    'elements:',
+    '  - id: option',
+    '    type: dropdown',
+    '    filled_by: signer',
+    '    items:',
+    '      - {value: Option 1, data: {tuition: "US$1,599"}}',
+    '      - {value: Option 2, data: {tuition: "US$799"}}',
+    'sections:',
+    '  - heading: Student Details',
+    '    body: |-',
+    '      Student: {{name}}',
+    '      Selected Option: {{option}}',
+    '      Signed: {{signature.signer}} Date: {{date.signer}}',
+    '      Countersigned: {{signature.countersigner}} Date: {{date.countersigner}}',
+  ].join('\n') } });
   expect(template.status()).toBe(201);
   const copy = await request.post(`/api/contracts/templates/${templateId}/copy`, { data: { recordId: organization.id } });
   expect(copy.status()).toBe(201);
   const { id } = await copy.json();
   const filled = await request.patch(`/api/contracts/${id}/draft`, { data: {
-    name: 'Jonas Example', address: '', email: `jonas-${tag}@example.test`, project: 'E2E Project',
-    option: '1', deadline: '2027-01-05', company: 'none',
+    name: 'Jonas Example', email: `jonas-${tag}@example.test`, option: 'Option 1',
   } });
   expect(filled.status()).toBe(200);
   const sent = await request.post(`/api/contracts/${id}/send`, { data: { linkOnly: true } });

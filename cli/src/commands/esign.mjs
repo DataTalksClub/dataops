@@ -3,32 +3,36 @@ import { UsageError } from "../errors.mjs";
 import { enc, fields, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "Create agreements from Markdown templates and run their electronic signatures";
+export const summary = "Issue agreements from YAML contract definitions and run their electronic signatures";
 
-export const help = `dataops esign - agreements from Markdown templates, signed electronically
+export const help = `dataops esign - agreements defined in YAML, signed electronically
+
+A contract is a YAML definition (docs/contract-definitions/ has three
+reference files): id, title, languages, layout (single or columns), prevailing
+language, parties (structured: name, legal_form, brand, address
+street/zip/city/country, email, vat_id, tax_id, each a literal, an {element:
+id} reference or an input {filled_by: sender|signer, label}), elements (id,
+type text|date|dropdown, filled_by sender|signer, label, items with their
+data), sections (heading and body; bodies reference {{element}}, {{parties}},
+{{date.signer}}, {{signature.signer}}), and signatures (roles in signing
+order: signer, countersigner). With layout columns a section's heading and
+body are maps by language and render as paired German-left/English-right
+rows. The system validates no shape: it renders, fills and issues what the
+definition declares.
 
 Usage
-  dataops esign template-create <template-id> <template.json>
-      Create a reusable agreement template. JSON keys: title, text (Markdown
-      with bracketed UI markers written inline where each element belongs),
-      countersigner {name,email}. The template declares its own fields:
-      [field:KEY] is any signer-completed text field (a tax number is
-      [field:taxNumber], an address [field:address]; the signer's name and
-      email are [field:name] and [field:email]); [field:KEY:fixed] is a value
-      only the operator sets at fill time; [signature:student] and
-      [date:student] are the first signer's, [signature:instructor] and
-      [date:instructor] the countersigner's; **bold** works inline. Text that
-      is not a marker renders literally. Optional feature: [dropdown:option]
-      with tuitionByOption {"1":"…","2":"…"} (a tuition per option; tuition
-      shows with [field:tuition]). Layout: plain text flows in one column.
-      With separator lines the text is a table: a line "===" ends a row, a
-      line "|||" ends a cell within it, so "German ||| English" pairs sit side
-      by side (columns equal width, a row never splits across pages, a
-      "# " line starts a cell heading, one cell spans the full width). Write
-      the signature area as a final row of two cells.
-      An existing template ID is immutable.
+  dataops esign issue <definition.yaml> <details.json> [--record RECORD-ID]
+      Issue a one-off contract straight from a definition, no template.
+      details.json: name and email of the signer, plus a value for every
+      element the sender fills (and optionally for the ones the signer
+      fills; a dropdown value is one of its items' values). Creates a draft:
+      preview with pdf --original, then send.
+  dataops esign template-create <template-id> <definition.yaml>
+      Save a definition as a reusable template, for projects that issue many
+      identical contracts (a student cohort). Not a required step. An existing
+      template ID is immutable.
   dataops esign template-show <template-id>
-      Show the template state. Use --json to include its text and options.
+      Show the template state. Use --json to include its YAML definition.
   dataops esign template-preview <template-id> [details.json] [--out FILE]
       Render the PDF this template would produce, without issuing anything:
       the eyeball pass before a copy goes out. Without details.json the proof
@@ -39,14 +43,12 @@ Usage
   dataops esign copy <template-id> [--record RECORD-ID]
       Create a blank draft. The template is reusable and keeps its countersigner.
   dataops esign fill <draft-id> <details.json>
-      Fill or replace the draft fields: name and email always, then the
-      template's other fields by their keys (any left out or empty are
-      completed by the signer on the signing page; :fixed fields must be
-      given), and option ("1", "2", ...) when the template has the dropdown;
-      tuition comes from the template (a given value must match). Use pdf
-      --original to preview before sending.
+      Fill or replace the draft values: name and email always, then the
+      elements by their ids (the ones the sender fills must be given; the
+      signer completes the others on the signing page). Use pdf --original
+      to preview before sending.
   dataops esign send <draft-id> --send | --link
-      Snapshot the Markdown source with the prefill and start signing. --send
+      Snapshot the definition with the prefill and start signing. --send
       emails the student first and emails the countersigner their link after
       the student signs. --link starts a link-only request and sends no email.
   dataops esign status <id>
@@ -229,7 +231,7 @@ async function readJsonFile(file) {
 const templatePath = (id) => PATH + "/templates/" + enc(id);
 
 function printTemplate(io, result) {
-  fields(io, [["id", result.id], ["state", result.state], ["title", result.title], ["countersigner", result.countersigner.email]]);
+  fields(io, [["id", result.id], ["state", result.state], ["title", result.title]]);
 }
 
 export async function templatePreview(args, io) {
@@ -244,11 +246,29 @@ export async function templatePreview(args, io) {
   return { path: out, bytes: bytes.length };
 }
 
+async function readYamlFile(file) {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    throw new UsageError("Cannot read " + file + ": " + error.message);
+  }
+}
+
+export async function issue(args, io) {
+  const usage = "dataops esign issue <definition.yaml> <details.json> [--record RECORD-ID]";
+  const yaml = await readYamlFile(positional(args, 0, usage));
+  const details = await readJsonFile(positional(args, 1, usage));
+  const recordId = optionalString(args, "record");
+  const result = await apiFor(args).post(PATH + "/issue", { ...details, yaml, ...(recordId ? { recordId } : {}) });
+  if (!args.json) printStatus(io, result);
+  return result;
+}
+
 export async function templateCreate(args, io) {
-  const usage = "dataops esign template-create <template-id> <template.json>";
+  const usage = "dataops esign template-create <template-id> <definition.yaml>";
   const id = positional(args, 0, usage);
-  const template = await readJsonFile(positional(args, 1, usage));
-  const result = await apiFor(args).put(templatePath(id), template);
+  const yaml = await readYamlFile(positional(args, 1, usage));
+  const result = await apiFor(args).put(templatePath(id), { yaml });
   if (!args.json) printTemplate(io, result);
   return result;
 }
@@ -303,5 +323,5 @@ export async function send(args, io) {
   return result;
 }
 
-export const commands = { status, resend, pdf, verify, list, trash, restore,
+export const commands = { issue, status, resend, pdf, verify, list, trash, restore,
   "template-create": templateCreate, "template-show": templateShow, "template-delete": templateDelete, "template-preview": templatePreview, copy, fill, send };
