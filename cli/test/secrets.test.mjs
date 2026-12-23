@@ -14,6 +14,11 @@ const { run } = await import("../src/cli.mjs");
 
 const MARKER = "pipe-secret-MARKER-4f7e2a";
 
+function fake(routes) {
+  const calls = fakePortal(routes);
+  return { calls, restore: () => { delete globalThis.fetch; } };
+}
+
 describe("CLI secrets", () => {
   beforeEach(() => {
     isolateConfig();
@@ -271,5 +276,51 @@ describe("CLI secrets — stdin value via real process", () => {
       await new Promise((resolve) => server.close(resolve));
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("get tells the audit trail it is the CLI and which field it wants", async () => {
+    const io = captureIo();
+    const fake_ = fake({ "GET /api/secrets/airtable": { status: 200, body: { secret: { name: "airtable", fields: { password: MARKER, username: "u" } } } } });
+    try {
+      const code = await run(["secrets", "get", "airtable", "--field", "password"], io);
+      assert.equal(code, 0);
+      const call = fake_.calls[0];
+      assert.equal(call.headers["X-DataOps-Client"], "cli");
+      assert.equal(call.query.field, "password");
+    } finally { fake_.restore(); }
+  });
+
+  test("usage prints stale secrets first, flags never-read ones, defaults to 90 days", async () => {
+    const io = captureIo();
+    const fake_ = fake({
+      "GET /api/secrets/_usage": { status: 200, body: {
+        days: 90, since: "2026-09-24T00:00:00.000Z", runtimeTrackingSince: "2026-12-23", windowCoversUntrackedRuntime: true,
+        secrets: [
+          { name: "old-one", stale: true, lastAccessedAt: null, lastAccessedBy: null, lastClient: null, accessesInWindow: 0, accessesTotal: 0 },
+          { name: "busy", stale: false, lastAccessedAt: "2026-12-23T10:00:00.000Z", lastAccessedBy: "Alexey", lastClient: "cli", accessesInWindow: 4, accessesTotal: 9 },
+        ],
+      } },
+    });
+    try {
+      const code = await run(["secrets", "usage"], io);
+      assert.equal(code, 0);
+      assert.equal(fake_.calls[0].query.days, "90");
+      const text = io.text();
+      assert.match(text, /1 of 2 stale/);
+      assert.match(text, /STALE \(never\)\s+old-one\s+never/);
+      assert.match(text, /ok\s+busy\s+2026-12-23 10:00\s+Alexey \(cli\)\s+4\s+9/);
+      assert.ok(text.indexOf("old-one") < text.indexOf("busy"));
+      assert.match(text, /only from 2026-12-23/);
+    } finally { fake_.restore(); }
+  });
+
+  test("usage --days is passed through and validated", async () => {
+    const io = captureIo();
+    const fake_ = fake({ "GET /api/secrets/_usage": { status: 200, body: { days: 30, since: "2026-11-23T00:00:00.000Z", secrets: [] } } });
+    try {
+      assert.equal(await run(["secrets", "usage", "--days", "30"], io), 0);
+      assert.equal(fake_.calls[0].query.days, "30");
+      assert.notEqual(await run(["secrets", "usage", "--days", "0"], captureIo()), 0);
+    } finally { fake_.restore(); }
   });
 });

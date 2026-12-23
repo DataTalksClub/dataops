@@ -391,7 +391,7 @@ async function reveal(client: DynamoDBDocumentClient, context: ViewerContext, bo
   }
   const stepUp = await verifyStepUp(client, context, 'reveal', name, credential);
   if (!stepUp.ok) return deny(client, context, name, stepUp.reason);
-  const secret = await getSecret(client, resolveSecretCipher(), name, context.user.id);
+  const secret = await getSecret(client, resolveSecretCipher(), name, context.user.id, { client: 'portal', actorName: context.user.name });
   if (!secret) return deny(client, context, name, 'That secret no longer exists', 404, 'not_found');
   await appendAudit(client, { action: 'reveal', ...auditBase(context), secretName: name, passkeyLabel: stepUp.passkey.label });
   return respond(200, { name, fields: secret.fields, hideAfterSeconds: HIDE_AFTER_SECONDS });

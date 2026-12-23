@@ -13,7 +13,8 @@ The place to look first when you need a credential for a service: API keys
 (e.g. elevenlabs: api_key, openai-*: api_key), bot and deploy tokens, OAuth
 client secrets, and shared service logins (e.g. airtable: username, password,
 url). Values are encrypted at rest, returned only to a get of a single
-secret, never shown in lists, and every access is audited.
+secret, never shown in lists, and every access is audited (who, when,
+which fields, from the CLI, the portal or the backend itself).
 
 Usage
   dataops secrets list [filter]                 Names + field names, never values;
@@ -23,6 +24,10 @@ Usage
   dataops secrets get <name> --field password   One raw value on stdout (pipe-friendly)
   dataops secrets get <name> --field password --out /tmp/pw
                                                 Write to a file (mode 600) instead
+  dataops secrets usage [--days N]              Review report: every secret with last-accessed
+                                                time, accesses in the last N days (default 90)
+                                                and in total, stale ones first. Names and
+                                                metadata only; it never changes or deletes
   dataops secrets set <name> --field username=me@x.y --field password
                                                 Bare --field reads that value from
                                                 stdin: printf '%s' "$PW" | dataops secrets set airtable --field password
@@ -111,9 +116,44 @@ export async function list(args, io) {
   return result;
 }
 
+/** Tells the audit trail this read came from the CLI. */
+const CLIENT_HEADER = { "X-DataOps-Client": "cli" };
+
+export async function usage(args, io) {
+  let days = 90;
+  if (args.days !== undefined) {
+    days = Number(args.days);
+    if (args.days === true || !Number.isInteger(days) || days < 1 || days > 3650) {
+      throw new UsageError("--days needs a whole number from 1 to 3650.");
+    }
+  }
+  const report = await apiFor(args).get("/api/secrets/_usage", { query: { days } });
+  if (args.json) return report;
+  const secrets = report?.secrets || [];
+  const stale = secrets.filter((secret) => secret.stale).length;
+  io.print(`Secret usage, last ${report.days} days (since ${String(report.since).slice(0, 10)}): ${stale} of ${secrets.length} stale.`);
+  if (report.windowCoversUntrackedRuntime) {
+    io.print(`Note: the backend's own reads are recorded only from ${report.runtimeTrackingSince}; a secret used just by the backend can show as stale until the window fits inside that history.`);
+  }
+  table(io, secrets, [
+    ["FLAG", (secret) => (secret.stale ? (secret.accessesTotal ? "STALE" : "STALE (never)") : "ok")],
+    ["NAME", (secret) => secret.name],
+    ["LAST ACCESSED", (secret) => (secret.lastAccessedAt ? secret.lastAccessedAt.slice(0, 16).replace("T", " ") : "never")],
+    ["BY", (secret) => (secret.lastAccessedBy ? `${secret.lastAccessedBy}${secret.lastClient ? ` (${secret.lastClient})` : ""}` : "")],
+    [`IN ${report.days}D`, (secret) => String(secret.accessesInWindow)],
+    ["TOTAL", (secret) => String(secret.accessesTotal)],
+  ], "No secrets stored.");
+  io.print("Review only: nothing here is deleted or changed. Remove an unused secret yourself with `dataops secrets delete <name>`.");
+  return report;
+}
+
 export async function get(args, io) {
   const name = positional(args, 0, "dataops secrets get <name> [--field password] [--out file]");
-  const secret = await apiFor(args).get(`/api/secrets/${enc(name)}`);
+  const wanted = typeof args.field === "string" && args.field ? args.field : undefined;
+  const secret = await apiFor(args).get(`/api/secrets/${enc(name)}`, {
+    headers: CLIENT_HEADER,
+    query: wanted ? { field: wanted } : undefined,
+  });
   const fields = secret?.secret?.fields || {};
 
   if (args.field !== undefined) {
@@ -172,4 +212,4 @@ function writeOut(path, contents) {
   chmodSync(path, 0o600);
 }
 
-export const commands = { list, get, set, delete: remove, "passkey-code": passkeyCode };
+export const commands = { list, get, usage, set, delete: remove, "passkey-code": passkeyCode };

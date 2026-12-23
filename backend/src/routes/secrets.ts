@@ -8,6 +8,8 @@ import {
   listSecrets,
   putSecret,
   recordSecretAccess,
+  secretUsageReport,
+  type SecretClient,
 } from '../db/secrets';
 import { resolveSecretCipher } from '../secrets/cipher';
 import { SECRET_NAME, SECRET_NAME_RULE, SecretInputError, validateFields } from '../secrets/fields';
@@ -41,6 +43,18 @@ export async function handleSecretRoutes(
       return json(200, { secrets });
     }
 
+    if (suffix === '/_usage') {
+      if (method !== 'GET') return methodNotAllowed();
+      const raw = event.queryStringParameters?.days;
+      const days = raw === undefined || raw === '' ? 90 : Number(raw);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        return json(400, { error: 'days must be a whole number from 1 to 3650' });
+      }
+      const report = await secretUsageReport(client, days);
+      await recordSecretAccess(client, { action: 'usage', actorId: gate.actorId });
+      return json(200, report);
+    }
+
     const auditMatch = suffix.match(/^\/([^/]+)\/audit\/?$/);
     if (auditMatch) {
       if (method !== 'GET') return methodNotAllowed();
@@ -56,7 +70,11 @@ export async function handleSecretRoutes(
 
     if (method === 'GET') {
       const cipher = resolveSecretCipher();
-      const secret = await getSecret(client, cipher, name, gate.actorId);
+      const secret = await getSecret(client, cipher, name, gate.actorId, {
+        client: clientOf(event),
+        fields: requestedFields(event),
+        actorName: gate.actorName,
+      });
       if (!secret) return json(404, { error: `Secret '${name}' does not exist` });
       return json(200, { secret });
     }
@@ -89,7 +107,7 @@ export async function handleSecretRoutes(
 async function requireAdmin(
   client: DynamoDBDocumentClient,
   event: LambdaEvent,
-): Promise<{ ok: true; actorId: string } | { ok: false; response: LambdaResponse }> {
+): Promise<{ ok: true; actorId: string; actorName: string } | { ok: false; response: LambdaResponse }> {
   const actorId = headerValue(event.headers, 'x-user-id');
   const user = actorId ? await getUser(client, actorId) : null;
   if (!user || user.role !== 'admin' || user.disabled) {
@@ -98,7 +116,21 @@ async function requireAdmin(
       response: json(403, { error: 'Admin access required' }),
     };
   }
-  return { ok: true, actorId: user.id };
+  return { ok: true, actorId: user.id, actorName: user.name };
+}
+
+const CLIENT_LABELS: readonly SecretClient[] = ['cli', 'portal'];
+
+/** Which client made the call, from a fixed label set; anything else is `api`. */
+function clientOf(event: LambdaEvent): SecretClient {
+  const label = headerValue(event.headers, 'x-dataops-client')?.trim().toLowerCase();
+  return CLIENT_LABELS.find((known) => known === label) || 'api';
+}
+
+/** The `field` hint the CLI sends for `get --field`; the response is unchanged. */
+function requestedFields(event: LambdaEvent): string[] {
+  const raw = event.queryStringParameters?.field;
+  return raw && /^[A-Za-z0-9._-]{1,64}$/.test(raw) ? [raw] : [];
 }
 
 function parseFields(rawBody: string | null): Record<string, string> {

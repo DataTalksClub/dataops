@@ -37,7 +37,21 @@ export interface SecretMeta {
 
 export type SecretRecord = Omit<SecretMeta, 'fields'> & { fields: Record<string, string> };
 
-export type SecretAccessAction = 'list' | 'read' | 'write' | 'delete';
+export type SecretAccessAction = 'list' | 'read' | 'write' | 'delete' | 'usage';
+
+/** Where a secret read came from. Only these labels are ever stored. */
+export type SecretClient = 'cli' | 'portal' | 'runtime' | 'api';
+
+/** The day runtime (backend Lambda) reads started being recorded. */
+export const RUNTIME_TRACKING_SINCE = '2026-12-23';
+
+/** Optional context a read passes along; metadata only, never values. */
+export interface SecretReadContext {
+  client?: SecretClient;
+  /** Field names the caller asked for; narrowed to names the secret really has. */
+  fields?: string[];
+  actorName?: string;
+}
 
 function secretKey(name: string): { PK: string; SK: string } {
   return { PK: PARTITION, SK: `SECRET#${name}` };
@@ -145,6 +159,7 @@ export async function getSecret(
   cipher: SecretCipher,
   name: string,
   actorId: string,
+  context: SecretReadContext = {},
 ): Promise<SecretRecord | null> {
   const result = await client.send(new GetCommand({
     TableName: TABLE_SECRETS,
@@ -152,8 +167,35 @@ export async function getSecret(
   }));
   if (!result.Item) return null;
   const fields = decodeFields(await cipher.decrypt(name, result.Item.data as string));
-  await recordSecretAccess(client, { action: 'read', actorId, secretName: name });
+  const stored = Object.keys(fields).sort();
+  const asked = (context.fields || []).filter((field) => stored.includes(field));
+  // An audit failure must never withhold a value the caller is entitled to,
+  // but it must not vanish either: it is logged loudly instead.
+  try {
+    await recordSecretAccess(client, {
+      action: 'read',
+      actorId,
+      secretName: name,
+      fields: asked.length ? [...new Set(asked)].sort() : stored,
+      client: context.client || 'api',
+      ...(context.actorName ? { actorName: context.actorName } : {}),
+    });
+  } catch (error) {
+    logDroppedAudit(name, actorId, context.client || 'api', error);
+  }
   return { ...toMeta(result.Item), fields };
+}
+
+/** A read was served but its audit row could not be written. Metadata only. */
+export function logDroppedAudit(secretName: string, actorId: string, client: string, error: unknown): void {
+  console.error(JSON.stringify({
+    event: 'secret_audit_dropped',
+    secretName,
+    actorId,
+    client,
+    at: new Date().toISOString(),
+    error: error instanceof Error ? error.name : 'unknown',
+  }));
 }
 
 /** Every stored secret's metadata, by name. Values are never involved. */
@@ -199,7 +241,14 @@ export async function deleteSecret(
  */
 export async function recordSecretAccess(
   client: DynamoDBDocumentClient,
-  event: { action: SecretAccessAction; actorId: string; secretName?: string; fields?: string[] },
+  event: {
+    action: SecretAccessAction;
+    actorId: string;
+    secretName?: string;
+    fields?: string[];
+    client?: SecretClient;
+    actorName?: string;
+  },
 ): Promise<void> {
   const at = new Date().toISOString();
   const partition = event.secretName ? `AUDIT#SECRET#${event.secretName}` : 'AUDIT#SECRETS';
@@ -212,6 +261,8 @@ export async function recordSecretAccess(
       actorId: event.actorId,
       ...(event.secretName ? { secretName: event.secretName } : {}),
       ...(event.fields ? { fields: event.fields } : {}),
+      ...(event.client ? { client: event.client } : {}),
+      ...(event.actorName ? { actorName: event.actorName } : {}),
       createdAt: at,
       expiresAt: Math.floor(Date.now() / 1000) + AUDIT_TTL_DAYS * 86400,
     },
@@ -240,6 +291,8 @@ export async function listSecretAccess(
         actorId: item.actorId,
         secretName: item.secretName,
         ...(item.fields ? { fields: item.fields } : {}),
+        ...(item.client ? { client: item.client } : {}),
+        ...(item.actorName ? { actorName: item.actorName } : {}),
         at: item.createdAt,
       });
     }
@@ -248,3 +301,87 @@ export async function listSecretAccess(
   return events;
 }
 
+
+export interface SecretUsage {
+  name: string;
+  fields: string[];
+  updatedAt: string;
+  lastAccessedAt: string | null;
+  lastAccessedBy: string | null;
+  lastClient: string | null;
+  accessesInWindow: number;
+  accessesTotal: number;
+  /** No recorded read inside the window (never-read secrets included). */
+  stale: boolean;
+}
+
+export interface SecretUsageReport {
+  days: number;
+  since: string;
+  /** Reads by the backend itself are only recorded from this day on. */
+  runtimeTrackingSince: string;
+  windowCoversUntrackedRuntime: boolean;
+  secrets: SecretUsage[];
+}
+
+/**
+ * Per-secret read history rolled up for periodic review. Read-only: it never
+ * touches a secret, and values never enter it. Counts cover the audit
+ * retention (one year), so "total" is the total still on record.
+ */
+export async function secretUsageReport(
+  client: DynamoDBDocumentClient,
+  days: number,
+  now: Date = new Date(),
+): Promise<SecretUsageReport> {
+  const since = new Date(now.getTime() - days * 86400_000).toISOString();
+  const metas = await listSecrets(client);
+  const usage: SecretUsage[] = [];
+  for (let i = 0; i < metas.length; i += 10) {
+    usage.push(...await Promise.all(metas.slice(i, i + 10).map(async (meta): Promise<SecretUsage> => {
+      let total = 0;
+      let inWindow = 0;
+      let last: Record<string, unknown> | null = null;
+      let startKey: Record<string, unknown> | undefined;
+      do {
+        const page = await client.send(new QueryCommand({
+          TableName: TABLE_AUDIT_EVENTS,
+          KeyConditionExpression: '#pk = :pk',
+          ExpressionAttributeNames: { '#pk': 'PK' },
+          ExpressionAttributeValues: { ':pk': `AUDIT#SECRET#${meta.name}` },
+          ExclusiveStartKey: startKey,
+        }));
+        for (const item of page.Items || []) {
+          if (item.action !== 'read') continue;
+          total += 1;
+          const at = item.createdAt as string;
+          if (at >= since) inWindow += 1;
+          if (!last || at > (last.createdAt as string)) last = item;
+        }
+        startKey = page.LastEvaluatedKey as Record<string, unknown> | undefined;
+      } while (startKey);
+      return {
+        name: meta.name,
+        fields: meta.fields,
+        updatedAt: meta.updatedAt,
+        lastAccessedAt: last ? last.createdAt as string : null,
+        lastAccessedBy: last ? ((last.actorName || last.actorId) as string) : null,
+        lastClient: last ? ((last.client as string) || null) : null,
+        accessesInWindow: inWindow,
+        accessesTotal: total,
+        stale: inWindow === 0,
+      };
+    })));
+  }
+  // Stale first; within each group, least recently used first (never-read on top).
+  usage.sort((a, b) => Number(b.stale) - Number(a.stale)
+    || (a.lastAccessedAt || '').localeCompare(b.lastAccessedAt || '')
+    || a.name.localeCompare(b.name));
+  return {
+    days,
+    since,
+    runtimeTrackingSince: RUNTIME_TRACKING_SINCE,
+    windowCoversUntrackedRuntime: since < `${RUNTIME_TRACKING_SINCE}T00:00:00.000Z`,
+    secrets: usage,
+  };
+}

@@ -1,6 +1,13 @@
-import { DynamoDBClient, GetItemCommand } from '@aws-sdk/client-dynamodb';
+import { randomUUID } from 'crypto';
+import { DynamoDBClient, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { DecryptCommand, KMSClient } from '@aws-sdk/client-kms';
+import { TABLE_AUDIT_EVENTS } from '../db/tableNames';
+import { logDroppedAudit } from '../db/secrets';
 import { decodeFields } from './cipher';
+
+const AUDIT_TTL_DAYS = 365;
+/** A warm backend reads the same key per request; record it once per window. */
+const DEFAULT_AUDIT_THROTTLE_MS = 10 * 60_000;
 
 /** The named secret has no stored row: it was never provisioned (or was deleted). */
 export class SecretNotFoundError extends Error {
@@ -29,12 +36,49 @@ export function createSecretReader(options: {
   region: string;
   dynamodb?: Pick<DynamoDBClient, 'send'>;
   kms?: Pick<KMSClient, 'send'>;
+  /** Audit table for read records. Defaults to the real one unless a test injects `dynamodb`. */
+  auditTableName?: string;
+  auditThrottleMs?: number;
 }) {
   if (!options.tableName || !options.keyId || !options.region) {
     throw new Error('Secret reader requires tableName, keyId and region');
   }
   const dynamodb = options.dynamodb ?? new DynamoDBClient({ region: options.region });
   const kms = options.kms ?? new KMSClient({ region: options.region });
+  const auditTable = options.auditTableName ?? (options.dynamodb ? undefined : TABLE_AUDIT_EVENTS);
+  const throttleMs = options.auditThrottleMs ?? DEFAULT_AUDIT_THROTTLE_MS;
+  const lastAudited = new Map<string, number>();
+  const actorId = `runtime:${process.env.AWS_LAMBDA_FUNCTION_NAME || 'backend'}`;
+
+  /** Metadata-only read record; a failure is logged, never thrown. */
+  async function audit(name: string, fieldNames: string[]): Promise<void> {
+    if (!auditTable) return;
+    const nowMs = Date.now();
+    const previous = lastAudited.get(name);
+    if (previous !== undefined && nowMs - previous < throttleMs) return;
+    lastAudited.set(name, nowMs);
+    const at = new Date(nowMs).toISOString();
+    try {
+      await dynamodb.send(new PutItemCommand({
+        TableName: auditTable,
+        Item: {
+          PK: { S: `AUDIT#SECRET#${name}` },
+          SK: { S: `${at}#${randomUUID()}` },
+          action: { S: 'read' },
+          actorId: { S: actorId },
+          secretName: { S: name },
+          fields: { L: fieldNames.sort().map((field) => ({ S: field })) },
+          client: { S: 'runtime' },
+          createdAt: { S: at },
+          expiresAt: { N: String(Math.floor(nowMs / 1000) + AUDIT_TTL_DAYS * 86400) },
+        },
+      }));
+    } catch (error) {
+      lastAudited.delete(name);
+      logDroppedAudit(name, actorId, 'runtime', error);
+    }
+  }
+
   return async (name: string): Promise<Record<string, string>> => {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name)) throw new Error('Invalid secret name');
     const result = await dynamodb.send(new GetItemCommand({
@@ -52,6 +96,8 @@ export function createSecretReader(options: {
       EncryptionContext: { secret: name },
     }));
     if (!decrypted.Plaintext) throw new Error('KMS returned no secret plaintext');
-    return decodeFields(Buffer.from(decrypted.Plaintext).toString('utf8'));
+    const fields = decodeFields(Buffer.from(decrypted.Plaintext).toString('utf8'));
+    await audit(name, Object.keys(fields));
+    return fields;
   };
 }
