@@ -176,14 +176,14 @@ function nextBand(documentRef, episode, step, flag, context) {
   if (step.action === "open-card") {
     // A link to the Card's own address: the app opens it over the episode.
     action = {
-      label: "Open Card",
+      label: "Open card",
       variant,
       href: `/cards?cardId=${encodeURIComponent(episode.card.id)}`,
       attrs: { "data-card-id": episode.card.id, "data-podcast-action": "open-card" },
     };
   } else if (step.action === "create-card") {
     action = {
-      label: "Create Card",
+      label: "Create card",
       variant,
       attrs: { "data-podcast-action": "create-card" },
       onClick: (event) => attempt(event?.currentTarget, "create the Card", () => actions.createCard(episode), context),

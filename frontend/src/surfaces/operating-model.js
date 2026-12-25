@@ -78,7 +78,7 @@ export function createOperatingModelSurface(context) {
     state.append(
       el(documentRef, "span", "",
         loading
-          ? "Definitions appear here once the model loads."
+          ? ""
           : definitionsUnavailable
             ? "Published definitions aren't available in this workspace. Browse Process Docs for guidance, or retry to check again."
             : "We couldn't load the definitions. Check your connection and retry, or browse Process Docs.",

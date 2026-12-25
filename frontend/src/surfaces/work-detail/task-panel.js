@@ -471,7 +471,7 @@ export function createTaskPanel(context) {
         detail.activeTaskPanelDraft?.kind === "link"
           ? detail.activeTaskPanelDraft.payload.link
           : savedLink;
-      input.placeholder = "https://...";
+      input.placeholder = "https://…";
       input.disabled = panelMutationBusy;
       // `change` is the normal browser commit. `blur` also covers a draft that
       // was restored after a background rerender, where the browser no longer

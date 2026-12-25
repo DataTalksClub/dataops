@@ -39,12 +39,9 @@ export function createKnowledgeList(context, services) {
     header.setAttribute("aria-label", "Document folder");
 
     const headingGroup = document.createElement("div");
-    const scope = document.createElement("p");
-    scope.className = "section-kicker";
-    scope.textContent = "Folder";
     const heading = document.createElement("h3");
     heading.textContent = folder;
-    headingGroup.append(scope, heading);
+    headingGroup.append(heading);
 
     const allDocs = document.createElement("button");
     allDocs.type = "button";

@@ -27,7 +27,7 @@ export function stageLabel(stage) {
 }
 
 export function plannerLabel(value) {
-  if (value === "review") return "In Review";
+  if (value === "review") return "In review";
   const label = String(value || "").replaceAll("-", " ");
   return label ? label[0].toUpperCase() + label.slice(1) : "";
 }

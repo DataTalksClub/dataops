@@ -136,9 +136,9 @@ export function createNewsletterPlanner(context) {
       </div>
       ${globalThis.dakitCollection.createButtonMarkup({ label: "Add issue", attributes: "data-newsletter-add" })}
       </div>
-      <p class="planner-load-state" role="status">Loading newsletter issues…</p>
+      <p class="planner-load-state" role="status"></p>
       <div class="planner-alerts" data-alerts></div>
-      <div class="newsletter-schedule" data-slots></div>
+      <div class="newsletter-schedule" data-slots aria-busy="true"><p class="planner-load-state">Loading newsletter issues…</p></div>
       ${renderNewsletterDialogMarkup()}`;
     documentList.append(surface);
     setRouteTitle("Newsletter");
@@ -296,7 +296,10 @@ export function createNewsletterPlanner(context) {
     let loadRevision = 0;
     async function load() {
       const revision = ++loadRevision;
-      status.textContent = "Loading newsletter issues…";
+      // Issues already listed stay in place while the next answer loads.
+      status.textContent = "";
+      const slots = surface.querySelector("[data-slots]");
+      slots.setAttribute("aria-busy", "true");
       try {
         const view = currentView;
         const result = await api(`?${new URLSearchParams(ranges[view])}`);
@@ -335,9 +338,10 @@ export function createNewsletterPlanner(context) {
               })}
             </div>
           `;
-        status.textContent = "";
+        slots.removeAttribute("aria-busy");
       } catch (error) {
         if (revision !== loadRevision) return;
+        slots.removeAttribute("aria-busy");
         status.textContent = `Could not load newsletter schedule: ${error.message}`;
         surface.querySelector("[data-alerts]").replaceChildren();
         surface.querySelector("[data-slots]").innerHTML = `

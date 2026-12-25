@@ -580,7 +580,7 @@ test("the podcast episode page leads with its state and one step; nothing is sai
   assert.deepEqual(head.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["S25E4", "Release 20 Nov 2026", "with Ada Example"]);
   // One filled button, the next step's; Edit is the one secondary; the rest is in More, destructive last.
   const primary = record.querySelectorAll(".dk-button--primary");
-  assert.deepEqual(primary.map((control) => control.textContent), ["Open Card"]);
+  assert.deepEqual(primary.map((control) => control.textContent), ["Open card"]);
   assert.ok(primary[0].closest(".dk-next"));
   assert.deepEqual(head.querySelectorAll(".dk-record__actions .dk-button--secondary").map((control) => control.textContent || control.getAttribute("aria-label")), ["Edit", "More actions"]);
   assert.deepEqual(head.querySelectorAll(".dk-menu__item").map((item) => item.textContent), ["Mark booked", "Mark recorded", "Mark scheduled", "Mark published", "Cancel episode…"]);

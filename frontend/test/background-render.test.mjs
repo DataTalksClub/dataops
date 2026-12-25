@@ -28,7 +28,7 @@ function createHarness({ summaryAfterFirstPaint = false } = {}) {
   function paint() {
     for (const child of [...root.children]) child.remove();
     const heading = element(documentRef, "h3");
-    heading.textContent = "Read-only diagnostics";
+    heading.textContent = "Diagnostics";
     const select = element(documentRef, "select");
     select.setAttribute("aria-label", "Default assignee");
     const note = element(documentRef, "textarea");

@@ -156,7 +156,7 @@ export function renderTaskCompletion(context) {
         key: "link",
         labelText: needs.label ? `${needs.label} (link)` : "Proof link",
         field: "link",
-        placeholder: "https://...",
+        placeholder: "https://…",
         hint: "Saved with Mark done.",
       });
     }

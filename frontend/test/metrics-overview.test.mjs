@@ -341,9 +341,9 @@ describe("feeds table", () => {
     const feeds = markup.slice(markup.indexOf('id="mtr-feeds"'));
     const all = overview.areas.flatMap((a) => a.metrics);
     assert.equal((feeds.match(/data-mtr-feed=/g) || []).length, all.length + 2);
-    assert.match(feeds, /Google clicks, non-brand<\/td>\s*<td data-label="Fed by">bots-management Search Console cron[\s\S]*?never<\/td>\s*<td data-label="Status"><span class="dk-badge ">missing/);
-    assert.match(feeds, /Academy landing visits<\/td>\s*<td data-label="Fed by">DataOps[\s\S]*?2026-W48 <span class="mkt-muted">· 1,388[\s\S]*?dk-badge--success">ok/);
-    assert.match(feeds, /DE Zoomcamp non-brand clicks[\s\S]*?2026-W45[\s\S]*?dk-badge--warning">stale/);
+    assert.match(feeds, /Google clicks, non-brand<\/td>\s*<td data-label="Fed by">bots-management Search Console cron[\s\S]*?never<\/td>\s*<td data-label="Status"><span class="dk-badge ">Missing/);
+    assert.match(feeds, /Academy landing visits<\/td>\s*<td data-label="Fed by">DataOps[\s\S]*?2026-W48 <span class="mkt-muted">· 1,388[\s\S]*?mkt-muted">OK/);
+    assert.match(feeds, /DE Zoomcamp non-brand clicks[\s\S]*?2026-W45[\s\S]*?dk-badge--warning">Stale/);
     assert.match(feeds, /Named in AI answers<\/td>[\s\S]*?2026-W48<\/td>/);
     assert.match(feeds, /Watched Google queries<\/td>[\s\S]*?never/);
   });

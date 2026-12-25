@@ -114,7 +114,8 @@ test.describe('Sponsors Money', () => {
     await expect(page.locator('[data-money-currency="EUR"]')).toContainText('overdue');
     await expect(page.locator('[data-money-bucket="overdue"]')).toContainText('€2,500.00');
 
-    await followUp.getByRole('button', { name: 'Open deal' }).click();
+    // The whole row opens the deal, not only its button.
+    await followUp.click({ position: { x: 6, y: 6 } });
     await expect(page).toHaveURL(new RegExp(`/sponsors/deals/${deal.id}$`));
     await page.getByRole('tab', { name: 'Finance' }).click();
     const panel = page.locator('[data-finance-panel]');

@@ -149,7 +149,7 @@ export function createTemplatesSurface(context) {
       runtimeState = {
         ...runtimeState,
         loaded: true,
-        error: error.message || "Runtime templates are unavailable.",
+        error: error.message || "Templates are unavailable.",
       };
     }
   }

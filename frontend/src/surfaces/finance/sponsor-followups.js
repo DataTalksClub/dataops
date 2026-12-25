@@ -13,6 +13,11 @@ export function followupDate(value) {
   return match ? `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]}` : String(value || "No date");
 }
 
+const humanWord = (value) => {
+  const text = String(value || "").replace(/[-_]/g, " ");
+  return text === "todo" ? "To do" : text.charAt(0).toUpperCase() + text.slice(1);
+};
+
 export function followupsTablesMarkup({ items = [], records = [] } = {}) {
   const taskRows = items.map((item) => {
     const task = item.task;
@@ -28,8 +33,8 @@ export function followupsTablesMarkup({ items = [], records = [] } = {}) {
         : "";
     return html`<tr>
       <td data-label="Due"><span class="${dueClass}">${escape(followupDate(task.date))}</span></td>
-      <td data-label="Status"><span class="status-label">${escape(task.status)}</span></td>
-      <td data-label="Kind"><span class="status-label">${escape(item.subjectType.replace("sponsor-", ""))}</span></td>
+      <td data-label="Status">${escape(humanWord(task.status))}</td>
+      <td data-label="Kind">${escape(humanWord(item.subjectType.replace("sponsor-", "")))}</td>
       <td data-label="Record"><a href="${escape(subjectHref)}"
         data-open-${item.subjectType.replace("sponsor-", "")}="${escape(item.subjectId)}">${escape(item.subjectName)}</a></td>
       <td data-label="Note">${escape(followupNoteText(task.description || task.title))}</td>
@@ -47,9 +52,10 @@ export function followupsTablesMarkup({ items = [], records = [] } = {}) {
         : "";
     return html`<tr class="row-click">
       <td data-label="Due"><span class="${dueClass}">${escape(followupDate(record.follow_up_at))}</span></td>
-      <td data-label="Status"><span class="status-label">${escape(record.follow_up_status || "open")}</span></td>
-      <td data-label="Kind"><span class="status-label">${escape(record.kind)}</span></td>
-      <td data-label="Record"><a href="${escape(subjectHref)}" data-row-open data-open-${record.kind === "company" ? "company" : "person"}="${escape(record.id)}">${escape(record.name)}</a></td>
+      <td data-label="Status">${escape(humanWord(record.follow_up_status || "open"))}</td>
+      <td data-label="Kind">${escape(humanWord(record.kind))}</td>
+      <td data-label="Record"><a href="${escape(subjectHref)}" data-row-open
+        data-open-${record.kind === "company" ? "company" : "person"}="${escape(record.id)}">${escape(record.name)}</a></td>
       <td data-label="Note">${escape(followupNoteText(record.follow_up_note))}</td>
     </tr>`;
   }).join("");
@@ -75,9 +81,9 @@ export function followupsTablesMarkup({ items = [], records = [] } = {}) {
         <tr>
           <th>Due</th>
           <th>Status</th>
-          <th>Subject Type</th>
-          <th>Subject</th>
-          <th>Description</th>
+          <th>Kind</th>
+          <th>Record</th>
+          <th>Note</th>
           <th>Action</th>
         </tr>
       </thead>

@@ -47,7 +47,6 @@ export function leadsSectionMarkup() {
   return html`<section class="crm-leads" hidden aria-labelledby="crm-leads-heading">
       <header class="section-header">
         <div>
-          <p class="section-kicker">Review queue</p>
           <h3 id="crm-leads-heading">Potential leads</h3>
         </div>
         <div class="dk-tabs dk-tabs--sm" role="tablist" aria-label="Lead views" data-crm-lead-views>

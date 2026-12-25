@@ -230,7 +230,7 @@ export function createEditor(documentRef, unit, { platform, draft, onSubmit, onC
     paint();
   } else if (platform === "threads" || platform === "substack") {
     const threads = platform === "threads";
-    const field = textarea(startPosts().join("\n\n"), threads ? "Threads post text" : "Substack note text", threads ? "Start a thread..." : "Write a note");
+    const field = textarea(startPosts().join("\n\n"), threads ? "Threads post text" : "Substack note text", threads ? "Start a thread…" : "Write a note");
     field.addEventListener("input", () => own(platform === "threads" ? threadPosts(field.value, THREADS_LIMIT) : [field.value]));
     replica = platform === "threads"
       ? renderThreads(documentRef, unit, [""], { textNodes: [field] })

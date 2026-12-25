@@ -588,7 +588,7 @@ export function createEmailQueueSurface(context) {
       let actions = [];
       if (!loadedAt && loading) { title = "Loading…"; desc = ""; }
       else if (!loadedAt && loadError) { title = "Queue not loaded"; desc = "Use Retry in the list to load it again."; }
-      else if (loaded && !queue.counts?.all) { title = "Queue clear"; desc = "Nothing is waiting. New emails show up here."; }
+      else if (loaded && !queue.counts?.all) { title = "Queue clear"; desc = ""; }
       else if (loaded && !rows.length) {
         title = "No emails here";
         desc = "No email matches these filters.";

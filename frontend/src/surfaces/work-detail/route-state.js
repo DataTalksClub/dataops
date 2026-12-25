@@ -179,7 +179,7 @@ export function createRouteState(context) {
     detail.activeTaskPanelConflict = null;
     detail.activeTaskPanelFeedback = null;
     detail.activeTaskMutationBusy = false;
-    taskPanelTitle.textContent = "Loading task...";
+    taskPanelTitle.textContent = "Loading task…";
     taskPanelBody.replaceChildren();
     taskPanel.hidden = false;
     body.classList.add("task-panel-open", "task-modal-open");
@@ -203,7 +203,7 @@ export function createRouteState(context) {
     detail.activeCardTemplateReviewOpen = false;
     detail.activeCardTemplateBusy = false;
     detail.activeCardTemplateMessage = "";
-    cardPanelTitle.textContent = "Loading card...";
+    cardPanelTitle.textContent = "Loading card…";
     cardPanelBody.replaceChildren();
     cardPanel.inert = false;
     cardPanel.removeAttribute("aria-hidden");

@@ -44,6 +44,12 @@ test('a library document opens from the list, keeps its address and archives onl
   await expect(page).toHaveURL(new RegExp(`/documents\\?dossier=e2e-${tag}$`));
   await expect(name).toBeFocused();
 
+  // So does any other cell of its row.
+  await page.locator('tr', { has: name }).locator('td').first().click();
+  await expect(record.getByRole('heading', { name: title })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(record).toHaveCount(0);
+
   // The address alone reopens it, after a reload too.
   await page.goto(`/documents?document=${filed.id}`);
   await expect(record.getByRole('heading', { name: title })).toBeVisible();

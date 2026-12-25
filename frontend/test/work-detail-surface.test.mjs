@@ -335,7 +335,7 @@ describe("Work Detail surface boundary", () => {
 
     harness.api.prepareTaskPanel(task.id);
     assert.equal(harness.taskPanel.hidden, false);
-    assert.equal(harness.taskPanelTitle.textContent, "Loading task...");
+    assert.equal(harness.taskPanelTitle.textContent, "Loading task…");
     await harness.api.hydrateTaskPanel(task.id, 1);
     await nextTicks();
     assert.equal(harness.taskPanelTitle.textContent, "Confirm the speaker");
@@ -1303,7 +1303,7 @@ describe("Work Detail surface boundary", () => {
       "Task link success feedback",
     );
     assert.equal(success.getAttribute("role"), "status");
-    assert.match(success.textContent, /saved in the refreshed Task/);
+    assert.match(success.textContent, /saved/);
     assert.equal(
       harness.taskPanelBody.querySelector('[data-panel-field="required-link"]').value,
       draft,
@@ -1390,7 +1390,7 @@ describe("Work Detail surface boundary", () => {
       "Card stage success feedback",
     );
     assert.equal(success.getAttribute("role"), "status");
-    assert.match(success.textContent, /saved in the refreshed Card/);
+    assert.match(success.textContent, /saved/);
     assert.equal(
       harness.cardPanelBody.querySelector("select").querySelectorAll("option")
         .find((option) => option.selected)?.value,
@@ -1477,7 +1477,7 @@ describe("Work Detail surface boundary", () => {
       "Card-owned Task success feedback",
     );
     assert.equal(success.getAttribute("role"), "status");
-    assert.match(success.textContent, /now done in the refreshed Task/);
+    assert.match(success.textContent, /now done/);
     assert.equal(
       harness.cardPanelBody.querySelector(
         '.card-checklist-item input[type="checkbox"]',
@@ -1730,7 +1730,7 @@ describe("Work Detail surface boundary", () => {
     const card = {
       id: "card-desc-links",
       version: 1,
-      title: "Link Card",
+      title: "Link card",
       status: "active",
       stage: "preparation",
       taskCount: 0,
@@ -2332,7 +2332,7 @@ describe("Work Detail surface boundary", () => {
       "evidence registration success feedback",
     );
     assert.equal(success.getAttribute("role"), "status");
-    assert.match(success.textContent, /confirmed in the refreshed Task/);
+    assert.match(success.textContent, /Artifact is registered/);
     assert.ok(findByText(harness.taskPanelBody, `${title} (opens in new tab)`, "a"));
     assert.equal(
       harness.requests.filter(
@@ -2406,7 +2406,7 @@ describe("Work Detail surface boundary", () => {
       "file upload success feedback",
     );
     assert.equal(success.getAttribute("role"), "status");
-    assert.match(success.textContent, /File is attached in the refreshed Task/);
+    assert.match(success.textContent, /File is attached/);
     await waitFor(
       () => harness.taskPanelBody.querySelector(".task-file-item"),
       "uploaded synthetic file",
@@ -3240,7 +3240,7 @@ describe("Work Detail surface boundary", () => {
       "the empty Files page continuation",
     );
     const pending = harness.taskPanelBody.querySelector(".task-file-loading");
-    assert.equal(pending.textContent, "Loading remaining files...");
+    assert.equal(pending.textContent, "Loading remaining files…");
     assert.equal(pending.getAttribute("role"), "status");
     assert.equal(pending.getAttribute("aria-live"), "polite");
     assert.equal(harness.taskPanelBody.querySelector(".task-file-empty"), null);
@@ -3411,7 +3411,7 @@ describe("Work Detail surface boundary", () => {
       () => harness.taskPanelBody.querySelector(".task-file-loading"),
       "the initial Files loading state",
     );
-    assert.equal(pending.textContent, "Loading files...");
+    assert.equal(pending.textContent, "Loading files…");
     assert.equal(pending.getAttribute("role"), "status");
     assert.equal(pending.getAttribute("aria-live"), "polite");
     assert.equal(harness.taskPanelBody.querySelector(".task-file-empty"), null);
@@ -4191,7 +4191,7 @@ describe("Work Detail surface boundary", () => {
     releasePreview({ preview: { state: "current", targetTemplateVersion: 2 } });
     await reload;
 
-    assert.equal(harness.cardPanelTitle.textContent, "Loading card...");
+    assert.equal(harness.cardPanelTitle.textContent, "Loading card…");
     const loading = harness.cardPanelBody.querySelector(
       ".card-loading-skeleton",
     );
@@ -4249,7 +4249,7 @@ describe("Work Detail surface boundary", () => {
     releaseRefresh({ artifacts: [{ id: "stale-artifact" }] });
     await registration;
 
-    assert.equal(harness.cardPanelTitle.textContent, "Loading card...");
+    assert.equal(harness.cardPanelTitle.textContent, "Loading card…");
     const loading = harness.cardPanelBody.querySelector(
       ".card-loading-skeleton",
     );
@@ -4343,7 +4343,7 @@ describe("Work Detail surface boundary", () => {
     stale.setFresh(false);
     resolveStale({ id: "stale-task", description: "Old response" });
     await hydration;
-    assert.equal(stale.taskPanelTitle.textContent, "Loading task...");
+    assert.equal(stale.taskPanelTitle.textContent, "Loading task…");
     assert.equal(stale.entityStates.length, 0);
 
     const notFoundError = new Error("Missing task");

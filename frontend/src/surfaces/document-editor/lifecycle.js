@@ -47,7 +47,7 @@ export function createEditorLifecycle(context, services) {
     const url = apiUrl("/docs");
     url.searchParams.set("path", path);
     editorSaveButton.disabled = true;
-    setSaveState("Saving...");
+    setSaveState("Saving…");
     showEditorFeedback("Saving…", { kind: "pending" });
 
     try {

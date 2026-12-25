@@ -206,7 +206,7 @@ for (const phone of PHONES) {
       const menu = page.locator('#settings-menu');
       await expect(menu).toBeVisible();
       await expect(menu).toContainText('Grace');
-      await expect(menu).not.toContainText('Loading signed-in identity');
+      await expect(menu).not.toContainText('Loading account');
       const panel = await box(menu);
       expect(panel.left).toBeGreaterThanOrEqual(0);
       expect(panel.right).toBeLessThanOrEqual(phone.viewport.width);

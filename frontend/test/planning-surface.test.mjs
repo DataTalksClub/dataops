@@ -391,7 +391,7 @@ describe("Planning surface production behavior", () => {
     assert.match(html, /Finding a Job in Computer Vision · Stacy Sand/);
     assert.doesNotMatch(html, /Calendar hold|\[Proposed\]|12:30–13:30|\+ open/);
     assert.match(html, /class="calendar-overlay is-newsletter" href="\/cards\?cardId=newsletter-card-303" title="Weekly #303 · Astronomer"/);
-    assert.doesNotMatch(html, /calendar-overlay-with-card|calendar-overlay-card|Open Card/);
+    assert.doesNotMatch(html, /calendar-overlay-with-card|calendar-overlay-card|Open card/);
   });
 
   test("day schedule exposes a deferred Google sync reason on its saved hold", async () => {
@@ -1709,7 +1709,7 @@ describe("Planning surface production behavior", () => {
     const dom = createNewsletterDom();
     const upcoming = [
       weeklyIssue({ id: "issue-1", publicationDate: "2026-08-15", label: "Issue 10 Upcoming Planned", status: "planned" }),
-      weeklyIssue({ id: "issue-5", publicationDate: "2026-09-28", label: "Issue 13 In Review", status: "review" }),
+      weeklyIssue({ id: "issue-5", publicationDate: "2026-09-28", label: "Issue 13 In review", status: "review" }),
     ];
     const past = [
       weeklyIssue({ id: "issue-3", publicationDate: "2026-06-01", label: "Issue 7 Sent", status: "sent",
@@ -1757,7 +1757,7 @@ describe("Planning surface production behavior", () => {
 
     dom.viewUpcoming.onclick();
     await new Promise((r) => setTimeout(r, 0));
-    assert.match(dom.slots.innerHTML, /Issue 13 In Review/);
+    assert.match(dom.slots.innerHTML, /Issue 13 In review/);
   });
 
   test("the issue name opens a details-only dialog that links the campaign", async () => {

@@ -240,7 +240,7 @@ export function createTaskEvidence(context) {
       pending.className = "task-file-loading";
       pending.setAttribute("role", "status");
       pending.setAttribute("aria-live", "polite");
-      pending.textContent = "Loading files...";
+      pending.textContent = "Loading files…";
       container.append(pending);
       return;
     }
@@ -251,7 +251,7 @@ export function createTaskEvidence(context) {
         pending.className = "task-file-loading";
         pending.setAttribute("role", "status");
         pending.setAttribute("aria-live", "polite");
-        pending.textContent = "Loading remaining files...";
+        pending.textContent = "Loading remaining files…";
         container.append(pending);
         scheduleTaskFilesContinuation(taskId, container);
         return;
@@ -300,7 +300,7 @@ export function createTaskEvidence(context) {
       pending.className = "task-file-loading";
       pending.setAttribute("role", "status");
       pending.setAttribute("aria-live", "polite");
-      pending.textContent = "Loading remaining files...";
+      pending.textContent = "Loading remaining files…";
       container.append(pending);
       scheduleTaskFilesContinuation(taskId, container);
       return;
@@ -439,7 +439,7 @@ export function createTaskEvidence(context) {
       }
       finishEvidenceMutation("task", taskId, token, {
         phase: "success",
-        message: "File is attached in the refreshed Task.",
+        message: "File is attached.",
       });
     } catch (err) {
       finishEvidenceMutation("task", taskId, token, {
@@ -480,7 +480,7 @@ export function createTaskEvidence(context) {
       }
       finishEvidenceMutation("task", taskId, token, {
         phase: "success",
-        message: "File removal is confirmed in the refreshed Task.",
+        message: "File is removed.",
       });
     } catch (err) {
       finishEvidenceMutation("task", taskId, token, {
@@ -592,7 +592,7 @@ export function createTaskEvidence(context) {
     }
     const urlInput = document.createElement("input");
     urlInput.type = "url";
-    urlInput.placeholder = "https://...";
+    urlInput.placeholder = "https://…";
     urlInput.dataset.panelField = "artifact-url";
     if (options.ownerType === "card") {
       urlInput.dataset.cardDraftKey = "artifact-url";
@@ -678,9 +678,7 @@ export function createTaskEvidence(context) {
       if (!evidenceOwnerIsCurrent(options.ownerType, options.ownerId, token)) return;
       finishEvidenceMutation(options.ownerType, options.ownerId, token, {
         phase: "success",
-        message: options.ownerType === "card"
-          ? "Artifact registration is confirmed in the refreshed Card."
-          : "Artifact registration is confirmed in the refreshed Task.",
+        message: "Artifact is registered.",
       });
     } catch (err) {
       finishEvidenceMutation(options.ownerType, options.ownerId, token, {
@@ -737,9 +735,7 @@ export function createTaskEvidence(context) {
       if (!evidenceOwnerIsCurrent(ownerType, ownerId, token)) return;
       finishEvidenceMutation(ownerType, ownerId, token, {
         phase: "success",
-        message: ownerType === "card"
-          ? "Artifact status is confirmed in the refreshed Card."
-          : "Artifact status is confirmed in the refreshed Task.",
+        message: "Artifact status is saved.",
       });
     } catch (err) {
       finishEvidenceMutation(ownerType, ownerId, token, {

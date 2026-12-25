@@ -1202,7 +1202,7 @@ describe("Tasks surface boundary", () => {
     assert.deepEqual(queueRowTitles(harness.documentList), []);
     assert.match(
       findAllByClass(harness.documentList, "ops-queue-assignee-empty")[0].textContent,
-      /signed-in identity is not known/,
+      /Your account did not load/,
     );
   });
 
@@ -2941,7 +2941,7 @@ describe("Tasks surface boundary", () => {
     const overlay = findAllByClass(harness.shellBody, "quick-form-overlay")[0];
     const select = overlay.querySelector("select");
     const optionTexts = select.children.map((opt) => opt.textContent);
-    assert.deepEqual(optionTexts, ["Select template...", "Newsletter", "Podcast"]);
+    assert.deepEqual(optionTexts, ["Select template…", "Newsletter", "Podcast"]);
     overlay.remove();
   });
 
@@ -4210,7 +4210,7 @@ describe("Tasks surface boundary", () => {
 
     const feedback = overlay.querySelector(".form-feedback");
     assert.equal(feedback.dataset.feedbackState, "conflict");
-    assert.match(feedback.textContent, /conflict while creating this Task/);
+    assert.match(feedback.textContent, /Conflict while creating this task/);
     assert.match(feedback.textContent, /Create task to retry/);
     assert.match(feedback.textContent, /Close to discard this draft/);
     assert.equal(inputs[0].value, "Prepare release");

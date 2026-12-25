@@ -340,10 +340,12 @@ export function createOperationsOverview(context) {
     node.classList.add("ops-docs-state");
     node.dataset.docsState = view.docsState;
     node.setAttribute("aria-label", "Process document availability");
-    const detail = document.createElement("small");
-    detail.className = "ops-docs-state-detail";
-    detail.textContent = view.detail;
-    node.append(detail);
+    if (view.detail) {
+      const detail = document.createElement("small");
+      detail.className = "ops-docs-state-detail";
+      detail.textContent = view.detail;
+      node.append(detail);
+    }
     return node;
   }
 
@@ -357,7 +359,7 @@ export function createOperationsOverview(context) {
 
     const section = document.createElement("section");
     section.className = "ops-runtime-state";
-    section.setAttribute("aria-label", "Runtime data state");
+    section.setAttribute("aria-label", "Data that did not load");
 
     const title = document.createElement("strong");
     title.textContent = runtime?.connected
@@ -365,8 +367,8 @@ export function createOperationsOverview(context) {
       : "Live work data unavailable";
     const body = document.createElement("span");
     body.textContent = runtime?.connected
-      ? "Some /api calls failed. Loaded tasks remain visible, and unavailable parts are not replaced with fake data."
-      : "The workspace could not load Card and Task data. Templates and internal Processes remain available from their dedicated views.";
+      ? "Some data could not be loaded. Loaded tasks remain visible."
+      : "Cards and tasks could not be loaded. Templates and process docs still work.";
     section.append(title, body);
 
     if (errors.length > 0) {

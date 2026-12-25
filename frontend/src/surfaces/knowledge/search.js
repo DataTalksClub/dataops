@@ -588,7 +588,7 @@ export function createKnowledgeSearch(context, services) {
     const labels = {
       task: "Tasks",
       workflow: "Cards",
-      template: "Runtime Templates",
+      template: "Templates",
       doc: "Process Docs",
       artifact: "Artifacts",
       file: "Files",

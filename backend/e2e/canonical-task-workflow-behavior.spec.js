@@ -421,7 +421,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     await expect(requiredLink).toHaveValue(proofUrl);
     await expect(page.locator('#task-panel .dk-record__head')).not.toContainText('Version');
     await expect(page.locator('#task-panel [data-task-mutation-feedback="success"]'))
-      .toHaveText('Task link is saved in the refreshed Task.');
+      .toHaveText('Task link is saved.');
     await expect(fileInput).toBeEnabled();
 
     const uploadResponse = page.waitForResponse((response) => {
@@ -467,7 +467,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     }));
     await expect(page.locator('#task-panel .task-file-item')).toContainText('synthetic-proof.txt');
     await expect(page.locator('#task-panel [data-task-mutation-feedback="success"]'))
-      .toHaveText('File is attached in the refreshed Task.');
+      .toHaveText('File is attached.');
     expect(uploadRequests).toHaveLength(1);
     expect(uploadResponses).toHaveLength(1);
     expect(uploadResponses[0].status()).toBe(201);

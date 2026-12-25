@@ -860,11 +860,10 @@ export function cardsHeaderViewModel({
 }) {
   const parked = Number(parkedCount) || 0;
   const archiveSummary = parked > 0
-    ? `${countLabel(archivedCount, "done card")} · ${countLabel(parked, "parked card")} · completed work remains available`
-    : `${countLabel(archivedCount, "done card")} · completed work remains available`;
+    ? `${countLabel(archivedCount, "done card")} · ${countLabel(parked, "parked card")}`
+    : `${countLabel(archivedCount, "done card")}`;
   return {
     title: tasksSectionTitle("workflows", archiveVisible),
-    eyebrow: "Task board",
     summary: archiveVisible
       ? archiveSummary
       : countLabel(activeCount, "active card"),

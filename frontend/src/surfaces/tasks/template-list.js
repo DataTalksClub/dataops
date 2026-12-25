@@ -116,7 +116,7 @@ export function createTemplateListController(context) {
     const templates = loaded && !error ? filteredTemplates(ordered) : [];
     list.replaceChildren();
     if (error) {
-      list.append(renderHonestState("Runtime templates unavailable", error));
+      list.append(renderHonestState("Templates unavailable", error));
     } else if (!loaded) {
       const loading = document.createElement("p");
       loading.className = "runtime-template-loading";

@@ -85,7 +85,7 @@ export function composeTaskRecord(memory, task, parts) {
     group(memory, task.id, { key: "documents", title: "Documents", meta: parts.documents?.meta, nodes: parts.documents?.nodes || [] }),
     group(memory, task.id, { key: "attachments", title: "Attachments", meta: parts.attachments?.meta, nodes: parts.attachments?.nodes || [] }),
     group(memory, task.id, { key: "prerequisites", title: "Prerequisites", nodes: parts.prerequisites?.nodes || [] }),
-    group(memory, task.id, { key: "linked-card", title: "Linked Card", nodes: parts.linkedCard?.nodes || [] }),
+    group(memory, task.id, { key: "linked-card", title: "Linked card", nodes: parts.linkedCard?.nodes || [] }),
     group(memory, task.id, { key: "comment", title: "Comment", meta: parts.comment?.meta, nodes: parts.comment?.nodes || [] }),
     group(memory, task.id, { key: "history", title: "History", meta: parts.history?.meta, nodes: parts.history?.nodes || [] }),
     group(memory, task.id, { key: "process", title: "Process", meta: parts.process?.meta, nodes: parts.process?.nodes || [] }),

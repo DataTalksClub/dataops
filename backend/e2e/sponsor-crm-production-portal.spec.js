@@ -910,7 +910,7 @@ test.describe("production sponsor CRM portal", () => {
     await gotoOwnedSponsorPage(errorPage);
     await errorPage.getByRole("link", { name: "CRM" }).click();
     await expect(errorPage.locator("[data-crm-message]")).toContainText(
-      "Permission or API error",
+      "Could not load the CRM",
     );
     await errorPage.waitForTimeout(250);
     await errorPage

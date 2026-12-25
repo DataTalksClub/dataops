@@ -116,10 +116,10 @@ export function createAccountShell({
         : "loading";
     if (actor?.email) accountMetaNode.textContent = actor.email;
     else if (!identityState.loaded) {
-      accountMetaNode.textContent = "Loading signed-in identity…";
+      accountMetaNode.textContent = "Loading account…";
     } else {
       accountMetaNode.textContent =
-        identityState.error || "Signed-in identity unavailable";
+        identityState.error || "Account unavailable";
     }
 
     if (!identityState.loaded) {
@@ -240,7 +240,7 @@ export function createAccountShell({
       user: actor,
       members: availableMembers,
       selectedOwnerId,
-      error: actor ? "" : "Signed-in identity unavailable",
+      error: actor ? "" : "Account unavailable",
     };
     renderAccountIdentity();
     // The actor record carries the role that decides the admin-only areas.
@@ -251,7 +251,7 @@ export function createAccountShell({
    * The work model names the signed-in account on the Tasks views. A route
    * that never loads it (Calendar, CRM, a record page opened by its address)
    * asks once here, so the avatar and the account menu do not stay at
-   * "Loading signed-in identity".
+   * "Loading account".
    */
   async function ensureAccountIdentity({ request, usersFromWorkPayload, workApiUrl }) {
     if (identityState.loaded) return;

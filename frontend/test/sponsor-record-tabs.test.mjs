@@ -1401,7 +1401,7 @@ test("deal cards name the deal and keep the product beside the amount", () => {
   assert.match(markup, /<h3 class="crm-deals-heading">Deals from Acme</);
   assert.match(markup, /<strong>Autumn newsletters, invoice DEMO-48<\/strong>/);
   assert.match(markup, /One-off · €1,200 · Check invoice DEMO-48 is paid by its 15 Nov due date · 16 Nov/);
-  assert.match(markup, /contract: signed/);
+  assert.match(markup, /Contract signed/);
   assert.match(markup, /<strong>Package<\/strong>/, "an untitled deal is named by its product");
   assert.equal(dealTitle({ productKind: "one-off" }), "One-off");
   assert.equal(dealTitle({ title: "<b>", productKind: "package" }), "<b>", "the raw title is the caller's to escape");

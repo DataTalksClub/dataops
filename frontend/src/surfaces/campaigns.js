@@ -361,8 +361,7 @@ export function createCampaignsSurface(context) {
     const { campaign, units } = row;
     if (!units.length) {
       return part("section", { title: "Posts", body: h("div", "dk-empty dk-empty--compact",
-        h("p", "dk-empty__title", "No posts yet"),
-        h("p", "dk-empty__desc", "Posts appear here as they are planned.")) });
+        h("p", "dk-empty__title", "No posts yet")) });
     }
     const list = h("ol", "cg-posts");
     const eventRow = () => h("li", "cg-evrow",

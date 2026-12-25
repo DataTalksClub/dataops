@@ -216,7 +216,7 @@
   display: block;
   flex: 0 0 auto;
   color: var(--dk-warning-text);
-}.planner-load-state { min-height: 20px; margin: -4px 0 -4px; color: var(--dk-text-muted); font-size: 12px; }.planner-alerts:empty { display: none; }.planner-alerts { display: grid; gap: 8px; }.planner-alert {
+}.planner-load-state { min-height: 20px; margin: -4px 0 -4px; color: var(--dk-text-muted); font-size: 12px; }.planner-load-state:empty { display: none; }.planner-alerts:empty { display: none; }.planner-alerts { display: grid; gap: 8px; }.planner-alert {
   display: flex;
   min-width: 0;
   align-items: center;

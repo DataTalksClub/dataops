@@ -2,7 +2,7 @@
 // /podcast?view=seasons is the seasons overview. A row or cell opens the
 // episode's own page at /podcast/<id> (a dakit record: the way back, its
 // state, the next step, then publication and details), the link survives a
-// reload, and Create Card makes the episode's Card from the podcast Template
+// reload, and Create card makes the episode's Card from the podcast Template
 // and links it. A phone shows the same page in one column.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -133,7 +133,7 @@ test('podcast list opens an episode page, deep-links it, and creates its card', 
   await expect(detail.getByText('Intended release')).toHaveCount(0);
   await expect(detail.getByText('Spotify schedule')).toHaveCount(0);
   await expect(detail.getByText('Website release needs evidence')).toHaveCount(0);
-  await expect(detail.getByRole('button', { name: 'Create Card' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: 'Create card' })).toHaveCount(0);
   await expect(detail.locator('.dk-next')).toContainText('Published. Nothing is due.');
   await expect(detail.locator('.dk-button--primary')).toHaveCount(0);
   await shoot(page, 'detail-links');
@@ -154,12 +154,12 @@ test('podcast list opens an episode page, deep-links it, and creates its card', 
   // The next step carries the one filled button: first the Card, then the Card's work.
   const next = detail.locator('.dk-next');
   await expect(next).toContainText('Create the Card that runs this episode');
-  await expect(detail.locator('.dk-button--primary')).toHaveText(['Create Card']);
-  await next.getByRole('button', { name: 'Create Card' }).click();
+  await expect(detail.locator('.dk-button--primary')).toHaveText(['Create card']);
+  await next.getByRole('button', { name: 'Create card' }).click();
   await expect(next).toContainText('Record the episode');
   await expect(next).toContainText('Card in Preparation, 3 of 3 Tasks open.');
-  const openCard = next.getByRole('link', { name: 'Open Card' });
-  await expect(detail.locator('.dk-button--primary')).toHaveText(['Open Card']);
+  const openCard = next.getByRole('link', { name: 'Open card' });
+  await expect(detail.locator('.dk-button--primary')).toHaveText(['Open card']);
   await shoot(page, 'detail-card');
   const linked = await api('GET', `/api/podcast-episodes/${episodes.next.id}`);
   expect(linked.card.id).toBeTruthy();

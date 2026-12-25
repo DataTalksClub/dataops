@@ -47,11 +47,11 @@ function statusText(linked) {
 export function renderTaskLinkedCard(task, { busy, onSave, createTaskActionButton, heading: withHeading = true }) {
   const section = document.createElement("section");
   section.className = "dk-record__section task-linked-card";
-  section.setAttribute("aria-label", "Linked Card");
+  section.setAttribute("aria-label", "Linked card");
   if (withHeading) {
     const heading = document.createElement("h2");
     heading.className = "dk-record__section-title";
-    heading.textContent = "Linked Card";
+    heading.textContent = "Linked card";
     section.append(heading);
   }
 
@@ -90,7 +90,7 @@ export function renderTaskLinkedCard(task, { busy, onSave, createTaskActionButto
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "task-action-btn";
-  submit.textContent = "Link Card";
+  submit.textContent = "Link card";
   submit.disabled = busy;
   form.append(label, submit);
   form.addEventListener("submit", (event) => {

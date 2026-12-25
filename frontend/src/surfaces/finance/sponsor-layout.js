@@ -111,7 +111,6 @@ export function sponsorSurfaceMarkup(humanizeOptionLabel, { escapeHtml = coreEsc
     <section class="crm-followups" hidden aria-labelledby="crm-followups-heading">
       <header class="section-header">
         <div>
-          <p class="section-kicker">Tasks &amp; follow-ups</p>
           <h3 id="crm-followups-heading">Follow-ups</h3>
         </div>
         <div class="crm-followups-toolbar" data-crm-followups-toolbar style="display:flex;gap:12px;align-items:center;">
@@ -131,7 +130,6 @@ export function sponsorSurfaceMarkup(humanizeOptionLabel, { escapeHtml = coreEsc
     <section class="crm-newsletters" hidden aria-labelledby="crm-newsletters-heading">
       <header class="section-header">
         <div>
-          <p class="section-kicker">Inbound sources</p>
           <h3 id="crm-newsletters-heading">Newsletters</h3>
         </div>
         <div class="crm-newsletters-toolbar" data-crm-newsletters-toolbar>

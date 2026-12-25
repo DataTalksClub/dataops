@@ -176,7 +176,7 @@ export function createAdminSurface(context) {
       errors: usersSnapshot.errors,
       empty: count === 0,
       messages: {
-        loading: "Loading users from the work API…",
+        loading: "Loading users…",
         unavailable: "Users could not be loaded, so no accounts are listed.",
         empty: "No users have access to this workspace yet.",
         partial: `${count} ${count === 1 ? "user" : "users"}. Some account data is unavailable.`,
@@ -254,13 +254,13 @@ export function createAdminSurface(context) {
     if (user.disabled) {
       const badge = document.createElement("span");
       badge.className = "ops-user-badge";
-      badge.textContent = "disabled";
+      badge.textContent = "Disabled";
       nameCell.append(badge);
     }
     if (defaultAssignee.loaded && String(user.id) === String(defaultAssignee.defaultAssigneeId)) {
       const badge = document.createElement("span");
       badge.className = "ops-user-badge";
-      badge.textContent = "default assignee";
+      badge.textContent = "Default assignee";
       nameCell.append(badge);
     }
 
@@ -792,23 +792,22 @@ export function createAdminSurface(context) {
     }
     const diagnostics = document.createElement("section");
     diagnostics.className = "ops-section ops-admin-diagnostics";
-    diagnostics.setAttribute("aria-label", "Read-only diagnostics");
+    diagnostics.setAttribute("aria-label", "Diagnostics");
     diagnostics.innerHTML = `
       <header>
-        <h3>Read-only diagnostics</h3>
-        <span>Diagnostics show saved knowledge and daily backup status.</span>
+        <h3>Diagnostics</h3>
       </header>
       <article data-diagnostic="quality">
         <strong>Process quality</strong>
-        <span>Loading local validation…</span>
+        <span>Loading…</span>
       </article>
       <article data-diagnostic="knowledge-status">
         <strong>Daily knowledge backup</strong>
-        <span>Loading availability…</span>
+        <span>Loading…</span>
       </article>
       <article data-diagnostic="knowledge-publication">
         <strong>Knowledge revision</strong>
-        <span>Loading availability…</span>
+        <span>Loading…</span>
       </article>
     `;
     diagnostics.querySelector("h3").tabIndex = -1;
@@ -821,12 +820,12 @@ export function createAdminSurface(context) {
     diagnosticsSummary.setAttribute("role", "status");
     diagnosticsSummary.setAttribute("aria-live", "polite");
     diagnosticsSummary.setAttribute("aria-atomic", "true");
-    diagnosticsSummary.textContent = "Loading 3 read-only diagnostics…";
+    diagnosticsSummary.textContent = "Loading diagnostics…";
     const retryDiagnostics = document.createElement("button");
     retryDiagnostics.type = "button";
     retryDiagnostics.className = "quiet-button surface-summary-retry";
     retryDiagnostics.textContent = "Retry diagnostics";
-    retryDiagnostics.setAttribute("aria-label", "Retry read-only diagnostics");
+    retryDiagnostics.setAttribute("aria-label", "Retry diagnostics");
     retryDiagnostics.hidden = true;
     diagnostics.append(diagnosticsSummary);
     diagnostics.append(retryDiagnostics);
@@ -848,10 +847,10 @@ export function createAdminSurface(context) {
       diagnosticsSummary.setAttribute("role", "status");
       diagnosticsSummary.setAttribute("aria-live", "polite");
       diagnosticsSummary.textContent =
-        "Loading 3 read-only diagnostics…";
+        "Loading diagnostics…";
       for (const name of ["quality", "knowledge-status", "knowledge-publication"])
-        diagnosticText(name, "Loading availability…");
-      diagnosticText("quality", "Loading local validation…");
+        diagnosticText(name, "Loading…");
+      diagnosticText("quality", "Loading…");
 
       const [quality, knowledgeStatus, publication] = await Promise.allSettled([
         request(apiUrl("/docs/process-quality")),
@@ -883,7 +882,7 @@ export function createAdminSurface(context) {
         diagnosticsSummary.textContent = "";
       } else {
         diagnosticsSummary.hidden = false;
-        diagnosticsSummary.textContent = `${answered} of 3 read-only diagnostics answered; the rest are unavailable.`;
+        diagnosticsSummary.textContent = `${answered} of 3 diagnostics loaded; the rest are unavailable.`;
       }
       retryDiagnostics.hidden = answered === 3;
       if (answered < 3) {

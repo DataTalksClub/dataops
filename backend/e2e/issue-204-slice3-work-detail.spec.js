@@ -295,7 +295,7 @@ test.describe('issue 204 slice 3 Task/Card action recovery', () => {
     await failure.getByRole('button', { name: 'Retry change' }).click();
     const success = page.locator('#card-panel [data-card-mutation-feedback="success"]');
     await expect(success).toBeVisible();
-    await expect(success).toContainText('Card stage is saved in the refreshed Card');
+    await expect(success).toContainText('Card stage is saved');
     await expect(page.locator('#card-panel .card-stage-select')).toHaveValue('after-event');
     await expectNoHorizontalOverflow(page);
     await expectNoSeriousA11y(page, '#card-panel');

@@ -75,12 +75,13 @@ export function shortDate(iso) {
 }
 
 const STATUS_BADGE = {
-  ok: ["dk-badge--success", "ok"],
-  stale: ["dk-badge--warning", "stale"],
-  "no-data": ["", "missing"],
+  stale: ["dk-badge--warning", "Stale"],
+  "no-data": ["", "Missing"],
 };
 
+// A feed that works is a word; the badge marks the ones that need attention.
 function feedStatusBadge(metric) {
+  if (metric.status === "ok") return html`<span class="mkt-muted">OK</span>`;
   const [tone, label] = STATUS_BADGE[metric.status] || ["", metric.status || "unknown"];
   return html`<span class="dk-badge ${tone}">${escapeHtml(label)}</span>`;
 }

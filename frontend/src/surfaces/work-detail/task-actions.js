@@ -433,7 +433,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}`,
       payload: { status, ...extraPayload },
       pendingMessage: `Setting task status to ${status}…`,
-      successMessage: `Task is now ${status} in the refreshed Task.`,
+      successMessage: `Task is now ${status}.`,
       errorPrefix: "Could not update task",
     };
     const owner = taskIntentOwner(intent);
@@ -453,7 +453,7 @@ export function createTaskActions(context) {
         showIntentFailure(
           owner,
           { ...intent, intent: null },
-          new Error(`Task changed but the refreshed Card could not be opened: ${err.message || "request failed"}`),
+          new Error(`The task changed, but its card could not be opened: ${err.message || "request failed"}`),
         );
       }
     }
@@ -470,7 +470,7 @@ export function createTaskActions(context) {
       payload: { itemId },
       checklistChecked: checked,
       pendingMessage: `${checked ? "Checking" : "Unchecking"} checklist item…`,
-      successMessage: `Checklist item is ${checked ? "checked" : "unchecked"} in the refreshed Task.`,
+      successMessage: `Checklist item is ${checked ? "checked" : "unchecked"}.`,
       errorPrefix: "Could not update checklist",
     };
     const owner = taskIntentOwner(intent);
@@ -523,7 +523,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}`,
       payload: { link: linkValue },
       pendingMessage: "Saving Task link…",
-      successMessage: "Task link is saved in the refreshed Task.",
+      successMessage: "Task link is saved.",
       errorPrefix: "Could not save link",
     };
     const owner = taskIntentOwner(intent);
@@ -546,7 +546,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}`,
       payload: { requires },
       pendingMessage: "Saving what this Task needs…",
-      successMessage: "Required resources are saved in the refreshed Task.",
+      successMessage: "Required resources are saved.",
       errorPrefix: "Could not save required resources",
     };
     const owner = taskIntentOwner(intent);
@@ -571,7 +571,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}`,
       payload: { browserRequirement },
       pendingMessage: "Saving the browser requirement…",
-      successMessage: "Browser requirement is saved in the refreshed Task.",
+      successMessage: "Browser requirement is saved.",
       errorPrefix: "Could not save the browser requirement",
     };
     const owner = taskIntentOwner(intent);
@@ -594,7 +594,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}`,
       payload: { dependsOn },
       pendingMessage: "Saving prerequisites…",
-      successMessage: "Prerequisites are saved in the refreshed Task.",
+      successMessage: "Prerequisites are saved.",
       errorPrefix: "Could not save prerequisites",
     };
     const owner = taskIntentOwner(intent);
@@ -634,7 +634,7 @@ export function createTaskActions(context) {
         note: "Marked waiting from the Task panel",
       },
       pendingMessage: "Marking the Task waiting…",
-      successMessage: "Task is waiting in the refreshed Task.",
+      successMessage: "Task is waiting.",
       errorPrefix: "Could not mark task waiting",
     };
     let expectedVersion;
@@ -659,7 +659,7 @@ export function createTaskActions(context) {
         note: "Response received in the Task panel",
       },
       pendingMessage: "Recording the received response…",
-      successMessage: "Response received is confirmed in the refreshed Task.",
+      successMessage: "Response received is confirmed.",
       errorPrefix: "Could not record response",
     };
     let expectedVersion;
@@ -705,7 +705,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}/actions/skip`,
       payload: { reason },
       pendingMessage: "Skipping the Task…",
-      successMessage: "Task is skipped in the refreshed Task.",
+      successMessage: "Task is skipped.",
       errorPrefix: "Could not skip task",
     };
     const expectedVersion = displayedVersion(taskId, explicitVersion);
@@ -723,7 +723,7 @@ export function createTaskActions(context) {
       path: `/api/tasks/${encodeURIComponent(taskId)}/actions/unskip`,
       payload: {},
       pendingMessage: "Returning the Task to todo…",
-      successMessage: "Task is back to todo in the refreshed Task.",
+      successMessage: "Task is back to todo.",
       errorPrefix: "Could not unskip task",
     };
     let expectedVersion;
@@ -762,7 +762,7 @@ export function createTaskActions(context) {
         note: "Follow-up sent from the Task panel",
       },
       pendingMessage: "Recording the follow-up…",
-      successMessage: "Follow-up is confirmed in the refreshed Task.",
+      successMessage: "Follow-up is confirmed.",
       errorPrefix: "Could not record follow-up",
     };
     let expectedVersion;

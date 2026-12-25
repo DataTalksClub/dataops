@@ -337,7 +337,7 @@ export function createTaskQueue(context) {
           const emptyMsg = document.createElement("p");
           emptyMsg.className = "ops-empty ops-queue-assignee-empty";
           if (!target) {
-            emptyMsg.textContent = "Your signed-in identity is not known, so Mine cannot be shown. Choose a person or All.";
+            emptyMsg.textContent = "Your account did not load, so Mine cannot be shown. Choose a person or All.";
           } else if (blockedForScope.length > 0) {
             emptyMsg.textContent =
               `No actionable tasks ${scope.phrase} right now. ${blockedForScope.length} still wait on other steps (see below).`;
@@ -737,7 +737,6 @@ export function createTaskQueue(context) {
     if (!task.assigneeId) {
       cell.dataset.assignee = "none";
       cell.textContent = "Unassigned";
-      cell.title = "Unassigned";
       cell.setAttribute("role", "img");
       cell.setAttribute("aria-label", "Unassigned");
       return cell;

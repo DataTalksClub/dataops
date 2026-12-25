@@ -232,7 +232,7 @@ export function createTasksSurface(context) {
         errors: workErrors,
         empty: total === 0,
         messages: {
-          loading: "Loading tasks from the work API…",
+          loading: "Loading tasks…",
           unavailable: "The work queue could not be loaded, so no tasks are listed.",
           empty: "No tasks are open in this queue.",
           partial: `${counts}. Some task sources are unavailable.`,
@@ -264,7 +264,7 @@ export function createTasksSurface(context) {
         errors: workErrors,
         empty: complete && active === 0,
         messages: {
-          loading: "Loading cards from the work API…",
+          loading: "Loading cards…",
           unavailable: "Cards could not be loaded, so none are listed.",
           empty: "No active cards. Finished cards move to the archive.",
           partial: `${counts}. Some card sources are unavailable.`,
@@ -317,11 +317,11 @@ export function createTasksSurface(context) {
         errors: runtimeState.error ? [runtimeState.error] : [],
         empty: count === 0,
         messages: {
-          loading: "Loading Authored templates…",
-          unavailable: "Runtime templates could not be loaded.",
-          empty: "No runtime templates are deployed.",
-          partial: `${countLabel(count, "runtime template")}. Some template data is unavailable.`,
-          ready: `${countLabel(count, "runtime template")}.`,
+          loading: "Loading templates…",
+          unavailable: "Templates could not be loaded.",
+          empty: "No templates yet.",
+          partial: `${countLabel(count, "template")}. Some template data is unavailable.`,
+          ready: `${countLabel(count, "template")}.`,
         },
         retryLabel: "Retry loading templates",
         onRetry: async () => {

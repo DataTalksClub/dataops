@@ -885,7 +885,7 @@ test.describe('canonical frontend capability behavior', () => {
     await setFaults(admin.request, [{ method: 'GET', path: '/api/sponsor-crm/pipeline', status: 503, remaining: 10 }]);
     await page.goto('/sponsors');
     await expect(page.locator('[data-crm-message]')).toContainText('Synthetic route failure (503)');
-    await expect(page.locator('[data-crm-message]')).toContainText('Reopen CRM to retry');
+    await expect(page.locator('[data-crm-message]')).toContainText('Reopen it to retry');
     await clearFaults(admin.request);
     await page.reload();
     await expect(page.locator('[data-crm-message]')).toBeAttached();
@@ -1129,9 +1129,9 @@ test.describe('canonical frontend capability behavior', () => {
     ]);
     await emptyPage.goto('/admin', { waitUntil: 'domcontentloaded' });
     const emptyDiagnostics = emptyPage.locator('.ops-admin-diagnostics');
-    await expect(emptyDiagnostics.locator('[data-diagnostic="quality"]')).toContainText('Loading local validation');
-    await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-status"]')).toContainText('Loading availability');
-    await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-publication"]')).toContainText('Loading availability');
+    await expect(emptyDiagnostics.locator('[data-diagnostic="quality"]')).toContainText('Loading…');
+    await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-status"]')).toContainText('Loading…');
+    await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-publication"]')).toContainText('Loading…');
     await expect(emptyDiagnostics.locator('[data-diagnostic="quality"]')).toContainText('0 quality findings; no validation errors.');
     await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-status"]')).toContainText(/daily knowledge backup/i);
     await expect(emptyDiagnostics.locator('[data-diagnostic="knowledge-publication"]')).toContainText('Current revision:');
@@ -1379,8 +1379,7 @@ test.describe('canonical frontend capability behavior', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/admin');
     await expect(page.locator('.ops-admin-card', { hasText: 'Diagnostics' })).toBeVisible();
-    const diagnostics = page.getByRole('region', { name: 'Read-only diagnostics' });
-    await expect(diagnostics).toContainText('Diagnostics show saved knowledge and daily backup status.');
+    const diagnostics = page.getByRole('region', { name: 'Diagnostics' });
     await expect(diagnostics.locator('[data-diagnostic="quality"]')).toContainText(/quality findings?; (no|\d+) validation errors?/);
     await expect(diagnostics.locator('[data-diagnostic="knowledge-status"]')).toContainText(/daily knowledge backup/i);
     await expect(diagnostics.locator('[data-diagnostic="knowledge-publication"]')).toContainText('Current revision:');
@@ -1479,12 +1478,12 @@ test.describe('canonical frontend capability behavior', () => {
     // Nothing open and not the default assignee: Disable is a plain confirm.
     await userMenu(createdRow, 'Disable…');
     await adminPage.locator('dialog[data-user-dialog="disable"]').getByRole('button', { name: 'Disable Synthetic Capability User Updated' }).click();
-    await expect(createdRow).toContainText('disabled');
+    await expect(createdRow).toContainText('Disabled');
     await userMenu(createdRow, 'Enable');
-    await expect(createdRow).not.toContainText('disabled');
+    await expect(createdRow).not.toContainText('Disabled');
     await userMenu(createdRow, 'Disable…');
     await adminPage.locator('dialog[data-user-dialog="disable"]').getByRole('button', { name: 'Disable Synthetic Capability User Updated' }).click();
-    await expect(createdRow).toContainText('disabled');
+    await expect(createdRow).toContainText('Disabled');
     await userMenu(createdRow, 'Delete…');
     await adminPage.locator('dialog[data-user-dialog="delete"]').getByRole('button', { name: 'Delete Synthetic Capability User Updated' }).click();
     await expect(adminPage.locator('.ops-users-outcome')).toContainText('was deleted');
@@ -1622,7 +1621,7 @@ test.describe('canonical frontend capability behavior', () => {
 
     await setFaults(admin.request, [{ method: 'GET', path: '/api/templates', status: 503, remaining: 10 }]);
     await page.goto('/templates');
-    await expect(page.getByText('Runtime templates unavailable')).toBeVisible();
+    await expect(page.getByText('Templates unavailable')).toBeVisible();
     await expect(page.locator('.runtime-template-inspector')).toContainText('Synthetic route failure (503)');
     await clearFaults(admin.request);
     await page.reload();

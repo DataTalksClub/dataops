@@ -36,7 +36,7 @@ export function createQuickCardForm(context) {
     templateSelect.className = "quick-form-select";
     const loadingOpt = document.createElement("option");
     loadingOpt.value = "";
-    loadingOpt.textContent = "Loading templates...";
+    loadingOpt.textContent = "Loading templates…";
     templateSelect.append(loadingOpt);
     templateSelect.disabled = true;
     selectLabel.append(templateSelect);
@@ -207,7 +207,7 @@ export function createQuickCardForm(context) {
     templateSelect.replaceChildren();
     const placeholder = document.createElement("option");
     placeholder.value = "";
-    placeholder.textContent = "Select template...";
+    placeholder.textContent = "Select template…";
     templateSelect.append(placeholder);
     for (const template of liveTemplates) {
       const opt = document.createElement("option");

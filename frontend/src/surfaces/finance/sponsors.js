@@ -933,7 +933,7 @@ export function createSponsorCrmSurface(context) {
     } catch (error) {
       surface.querySelector("[data-crm-bookings]").textContent = "Could not load deals.";
       message.hidden = false;
-      message.textContent = `Permission or API error: ${error.message}. Reopen CRM to retry.`;
+      message.textContent = `Could not load the CRM: ${error.message}. Reopen it to retry.`;
     }
   }
 

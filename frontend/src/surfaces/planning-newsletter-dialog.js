@@ -19,7 +19,6 @@ export function renderNewsletterDialogMarkup() {
         <div class="dk-dialog__head">
           <div class="newsletter-dialog-head-title">
             <h2 data-dialog-title>Newsletter issue</h2>
-            <p data-dialog-subtitle>One email: its date, sponsor slots and card.</p>
           </div>
         </div>
         <div class="dk-dialog__body">

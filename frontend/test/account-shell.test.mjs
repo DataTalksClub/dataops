@@ -306,7 +306,7 @@ describe("account identity and work-scope behavior", () => {
     assert.equal(production.accountIdentity.dataset.state, "unavailable");
     assert.equal(
       production.accountMeta.textContent,
-      "Signed-in identity unavailable",
+      "Account unavailable",
     );
   });
 

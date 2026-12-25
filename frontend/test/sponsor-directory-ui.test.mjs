@@ -387,7 +387,7 @@ test("company rows stay honest without a primary person, touch or deals", () => 
   assert.match(markup, /Quiet &lt;Co&gt;/);
   assert.doesNotMatch(markup, /No primary contact/);
   assert.doesNotMatch(markup, /No recorded contact/);
-  assert.match(markup, /0 open deals/);
+  assert.doesNotMatch(markup, /open deal/);
   assert.match(markup, /Archived/);
 });
 
@@ -409,7 +409,7 @@ test("person rows never invent a company and surface role plus preferred email",
   assert.doesNotMatch(unlinked, /No role recorded|No email/);
   const quoted = renderPersonRow({ id: "p-3", name: "'Nick Solis'", emails: [], active: true }, rows);
   assert.match(quoted, />Nick Solis<\/a>/);
-  assert.match(unlinked, /<a class="row-open__target" href="\/sponsors\/people\/p-2" data-open-person="p-2">Bo<\/a>/);
+  assert.match(unlinked, /<a class="row-open__target" href="\/sponsors\/people\/p-2" data-open-person="p-2"\s*>Bo<\/a>/);
   assert.doesNotMatch(unlinked, /<button/);
 });
 

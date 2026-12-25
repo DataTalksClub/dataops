@@ -78,13 +78,11 @@ export function emptyOperationsQualitySnapshot() {
 const DOCS_UNAVAILABLE_TITLE = "Process documents are unavailable";
 const DOCS_EMPTY_TITLE = "No process documents yet";
 const DOCS_UNAVAILABLE_FALLBACK_MESSAGE =
-  "Process documents could not be loaded and the server gave no reason.";
+  "Process documents could not be loaded.";
 const DOCS_UNAVAILABLE_GUIDANCE =
-  "Work, Cards, and Tasks are unaffected. Reload this page once the docs service is restored.";
+  "Work, cards and tasks are unaffected. Reload to retry.";
 const DOCS_EMPTY_BODY =
   "Publish one and it will appear here.";
-const DOCS_EMPTY_GUIDANCE =
-  "Publish a process document and it will appear here.";
 
 export function emptyOperationsDocsSnapshot() {
   return { state: "loading", documentCount: 0, error: "", status: 0 };
@@ -133,7 +131,7 @@ export function docsAvailabilityView(snapshot, options = {}) {
       docsState: "empty",
       title: DOCS_EMPTY_TITLE,
       body: DOCS_EMPTY_BODY,
-      detail: DOCS_EMPTY_GUIDANCE,
+      detail: "",
     };
   }
   return null;

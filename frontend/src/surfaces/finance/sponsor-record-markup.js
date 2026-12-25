@@ -623,7 +623,8 @@ export function dealsListMarkup({ deals, selectedDealId, canAdd = false, heading
           <div class="crm-deal-card-header">
             <strong>${escape(dealTitle(deal, context))}</strong>
             <span class="status-label" data-status="${escape(deal.status)}">${escape(humanize(deal.status, context))}</span>
-            <span class="status-label" data-status="contract" data-contract-chip>${deal.contract ? escape("contract: " + deal.contract.status) : ""}</span>
+            ${deal.contract
+              ? html`<span class="status-label" data-status="contract">Contract ${escape(humanize(deal.contract.status, context).toLowerCase())}</span>` : ""}
           </div>
           <p class="crm-deal-meta">${[product, amount, next].filter(Boolean).map((value) => escape(value)).join(" · ")}</p>
           <div class="row-actions">

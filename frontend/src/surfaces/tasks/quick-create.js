@@ -118,7 +118,7 @@ export function createQuickTaskActions(context) {
         if (err.status === 409) {
           feedback
             .conflict(
-              `The work API reported a conflict while creating this Task: ${err.message || "conflict"}` +
+              `Conflict while creating this task: ${err.message || "conflict"}` +
                 ` The entries in this draft are retained. Select Create task to retry,` +
                 ` Close to discard this draft, or Review current work to reload the queue.`,
             )

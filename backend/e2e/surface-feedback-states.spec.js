@@ -247,7 +247,7 @@ test.describe('issue 204 owning-surface feedback', () => {
     await taskForm.getByRole('button', { name: 'Create task' }).click();
     const taskFeedback = taskForm.locator('.form-feedback');
     await expect(taskFeedback).toHaveAttribute('data-feedback-state', 'conflict');
-    await expect(taskFeedback).toContainText('conflict while creating this Task');
+    await expect(taskFeedback).toContainText('Conflict while creating this task');
     await expect(taskForm.getByRole('textbox').first()).toHaveValue('Synthetic public-safe task');
     await expect(taskForm.getByRole('button', { name: 'Create task' })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Review current work' })).toBeVisible();

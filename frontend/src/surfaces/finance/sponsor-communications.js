@@ -60,7 +60,7 @@ export function createSponsorCommunications(context) {
           state === "claimed"
             ? "This exact version has already been claimed by an immutable send attempt."
             : state === "abandoned"
-              ? "This draft expired and its private payload is no longer reviewable."
+              ? "This draft expired and can no longer be reviewed."
               : isAdmin
                 ? "Generate a fresh admin-bound exact preview before approval."
                 : "Draft saved. Awaiting administrator review.";

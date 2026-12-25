@@ -275,7 +275,7 @@ export function createCardActions(context) {
         phase: "success",
         message:
           intent.successMessage ||
-          `${intent.label} is confirmed in the refreshed Card.`,
+          `${intent.label} is confirmed.`,
       };
       renderCardPanel();
       return confirmed;
@@ -365,7 +365,7 @@ export function createCardActions(context) {
         label: `Set stage to ${labelizeWorkValue(stage)}`,
         payload: { stage },
         pendingMessage: "Saving the Card stage…",
-        successMessage: "Card stage is saved in the refreshed Card.",
+        successMessage: "Card stage is saved.",
         errorPrefix: "Could not update stage",
       },
       detail.activeCardPanelData?.card?.version,
@@ -380,7 +380,7 @@ export function createCardActions(context) {
         label: sponsored ? "Mark the event as sponsored" : "Remove the sponsored flag",
         payload: { sponsored },
         pendingMessage: "Saving the sponsored flag…",
-        successMessage: "The sponsored flag is saved in the refreshed Card.",
+        successMessage: "The sponsored flag is saved.",
         errorPrefix: "Could not update the sponsored flag",
       },
       detail.activeCardPanelData?.card?.version,
@@ -396,7 +396,7 @@ export function createCardActions(context) {
         label: "Park card",
         payload: {},
         pendingMessage: "Parking the Card…",
-        successMessage: "Card is parked and saved in the refreshed Card.",
+        successMessage: "Card is parked.",
         errorPrefix: "Could not park card",
       },
       detail.activeCardPanelData?.card?.version,
@@ -412,7 +412,7 @@ export function createCardActions(context) {
         label: "Resume card",
         payload: {},
         pendingMessage: "Resuming the Card…",
-        successMessage: "Card is back on the board in the refreshed Card.",
+        successMessage: "Card is back on the board.",
         errorPrefix: "Could not resume card",
       },
       detail.activeCardPanelData?.card?.version,
@@ -464,7 +464,7 @@ export function createCardActions(context) {
           ),
         }),
         pendingMessage: "Saving the Card link…",
-        successMessage: "Card link is saved in the refreshed Card.",
+        successMessage: "Card link is saved.",
         errorPrefix: "Could not save link",
       },
       detail.activeCardPanelData?.card?.version,

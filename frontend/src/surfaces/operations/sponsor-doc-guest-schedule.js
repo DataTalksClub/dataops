@@ -205,7 +205,7 @@ export function buildSponsorDocIntroCallout(el, tDef) {
 }
 
 /**
- * The staff-only action strip: Copy share link and Open Card, with everything
+ * The staff-only action strip: Copy share link and Open card, with everything
  * secondary (sponsor email, send, rotate code, Copy Markdown, the auto-send
  * status) in a "More" overflow. The share URL and access code are never shown
  * as text; people opening the share link never get this strip.
@@ -257,7 +257,7 @@ export function renderSponsorDocStaffBar({
   }
   const cardIdForLink = doc.hostContext?.cardId || doc.cardId;
   if (cardIdForLink) {
-    const cardLink = el("a", smBtn, "Open Card");
+    const cardLink = el("a", smBtn, "Open card");
     cardLink.href = `/cards?cardId=${encodeURIComponent(cardIdForLink)}`;
     btnRow.append(cardLink);
   }

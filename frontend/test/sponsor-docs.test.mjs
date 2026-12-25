@@ -1196,7 +1196,7 @@ test("sponsor share-link view never renders the internal staff panel", async () 
   const h = harness();
   await h.controller.start();
   assert.equal(h.root.querySelector("[data-sponsor-staff-bar]"), null);
-  for (const text of ["Owning task ID", "Copy share link", "Copy sponsor email", "Send from orin@", "Rotate code", "Open Card"]) {
+  for (const text of ["Owning task ID", "Copy share link", "Copy sponsor email", "Send from orin@", "Rotate code", "Open card"]) {
     assert.ok(!h.root.textContent.includes(text), `sponsor view must not show "${text}"`);
   }
   h.controller.destroy();

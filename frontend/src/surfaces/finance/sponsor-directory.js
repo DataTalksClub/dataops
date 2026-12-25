@@ -228,7 +228,7 @@ export function renderCompanyRow(item, { escapeHtml, humanDate, recordPath }) {
     </div>
     <div class="crm-dir-meta">
       <span>${escapeHtml(humanTouch(item.lastTouch, humanDate))}</span>
-      <span>${openDeals === 1 ? "1 open deal" : `${openDeals} open deals`}</span>
+      ${openDeals > 0 ? html`<span>${openDeals === 1 ? "1 open deal" : `${openDeals} open deals`}</span>` : ""}
     </div>
   </article>`;
 }
@@ -241,7 +241,8 @@ export function renderPersonRow(item, { escapeHtml, humanDate, recordPath }) {
   const href = recordPath ? recordPath("person", item.id) : `/sponsors/people/${encodeURIComponent(item.id)}`;
   return html`<article class="crm-directory-row crm-dir-row row-open" data-dir-person="${escapeHtml(item.id)}">
     <div class="crm-dir-identity">
-      <strong><a class="row-open__target" href="${escapeHtml(href)}" data-open-person="${escapeHtml(item.id)}">${escapeHtml(displayName(item.name) || "Unnamed person")}</a></strong>
+      <strong><a class="row-open__target" href="${escapeHtml(href)}" data-open-person="${escapeHtml(item.id)}"
+        >${escapeHtml(displayName(item.name) || "Unnamed person")}</a></strong>
       ${item.primary ? html`<span class="crm-dir-badge">Primary</span>` : ""}
       <p>${item.companyName ? escapeHtml(item.companyName) : "Unlinked"}${item.active === false ? " · Archived" : ""}</p>
     </div>
@@ -281,7 +282,7 @@ export function renderDirectoryError({ message, escapeHtml }) {
   const detail = message && escapeHtml ? escapeHtml(message) : "";
   return html`<div class="honest-state" data-dir-error>
     <strong>Could not load this directory</strong>
-    <p>Permission or API error. Reopen the directory to retry.</p>
+    <p>Reopen the directory to retry.</p>
     ${detail ? html`<p data-dir-error-detail>${detail}</p>` : ""}
     <button type="button" data-dir-retry>Retry</button>
   </div>`;

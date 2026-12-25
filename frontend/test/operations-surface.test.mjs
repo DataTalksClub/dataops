@@ -220,13 +220,12 @@ describe("Operations surface boundary", () => {
     const pendingDiagnostics = harness.documentList.querySelector(
       ".ops-admin-diagnostics",
     );
-    assert.match(pendingDiagnostics.innerHTML, /Loading local validation/);
-    assert.match(pendingDiagnostics.innerHTML, /Loading availability/);
+    assert.match(pendingDiagnostics.innerHTML, /Loading…/);
     await nextTicks();
     const diagnostics = harness.documentList.querySelector(
       ".ops-admin-diagnostics",
     );
-    assert.match(diagnostics.innerHTML, /Read-only diagnostics/);
+    assert.match(diagnostics.innerHTML, /Diagnostics/);
     assert.match(
       diagnostics.querySelector('[data-diagnostic="quality"] span').textContent,
       /0 quality findings; no validation errors/,
@@ -273,7 +272,7 @@ describe("Operations surface boundary", () => {
     assert.equal(summary.dataset.summaryState, "unavailable");
     assert.equal(summary.getAttribute("role"), "alert");
     assert.equal(summary.getAttribute("aria-live"), "assertive");
-    assert.match(summary.textContent, /0 of 3 read-only diagnostics answered/);
+    assert.match(summary.textContent, /0 of 3 diagnostics loaded/);
     assert.equal(retry.hidden, false);
     assert.equal(retry.disabled, false);
     assert.equal(retry.getAttribute("aria-busy"), null);
@@ -675,7 +674,7 @@ describe("Operations surface boundary", () => {
     assert.deepEqual(JSON.parse(put.options.body), { defaultAssigneeId: "orin", expectedVersion: 0 });
     harness.api.renderUsersSurfaceView();
     const orinRow = findAllByClass(harness.documentList, "ops-user-row").find((row) => row.textContent.includes("Orin"));
-    assert.ok(orinRow.textContent.includes("default assignee"));
+    assert.ok(orinRow.textContent.includes("Default assignee"));
   });
 
   test("enforces Users admin denial, then validates create/edit/disable role controls", async () => {

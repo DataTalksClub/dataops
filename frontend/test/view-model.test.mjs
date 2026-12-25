@@ -16,7 +16,6 @@ describe("Cards renderer view models", () => {
       archivedCount: 2,
     }), {
       title: "Cards",
-      eyebrow: "Task board",
       summary: "3 active cards",
       archiveAction: "Archive (2)",
       archiveRoute: "/cards/archive",
@@ -31,8 +30,7 @@ describe("Cards renderer view models", () => {
       archivedCount: 1,
     }), {
       title: "Card archive",
-      eyebrow: "Task board",
-      summary: "1 done card · completed work remains available",
+      summary: "1 done card",
       archiveAction: "Back to board",
       archiveRoute: "/cards",
       createVisible: false,
@@ -45,7 +43,7 @@ describe("Cards renderer view models", () => {
       activeCount: 3,
       archivedCount: 1,
       parkedCount: 2,
-    }).summary, "1 done card · 2 parked cards · completed work remains available");
+    }).summary, "1 done card · 2 parked cards");
     assert.deepEqual(cardsHeaderViewModel({
       archiveVisible: false,
       activeCount: 3,

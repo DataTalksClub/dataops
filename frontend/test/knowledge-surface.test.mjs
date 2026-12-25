@@ -652,7 +652,7 @@ describe("Knowledge surface boundary", () => {
     assert.deepEqual(harness.docsAvailability(), {
       state: "unavailable",
       documentCount: 0,
-      error: "Process documents could not be loaded and the server gave no reason.",
+      error: "Process documents could not be loaded.",
       status: 0,
     });
   });

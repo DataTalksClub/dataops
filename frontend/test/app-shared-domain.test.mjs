@@ -490,7 +490,7 @@ describe("app shared operations domain characterization", () => {
       connected: true,
       errors: ["Cards unavailable", "", "Tasks unavailable"],
     });
-    assert.equal(partial.getAttribute("aria-label"), "Runtime data state");
+    assert.equal(partial.getAttribute("aria-label"), "Data that did not load");
     assert.match(partial.textContent, /partially unavailable/);
     assert.equal(partial.querySelectorAll("li").length, 2);
 
@@ -560,7 +560,7 @@ describe("app shared operations domain characterization", () => {
     assert.deepEqual(unavailableOperationsDocsSnapshot(new Error("")), {
       state: "unavailable",
       documentCount: 0,
-      error: "Process documents could not be loaded and the server gave no reason.",
+      error: "Process documents could not be loaded.",
       status: 0,
     });
 

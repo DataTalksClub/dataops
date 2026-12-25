@@ -308,7 +308,7 @@ describe("Podcast surface", () => {
     assert.ok(findByText(next, "Edit the recording", ".dk-next__text"));
     assert.ok(findByText(next, "Card in Preparation, 7 of 9 Tasks open. The status follows its Tasks.", ".dk-next__meta"));
     const open = next.querySelector('[data-podcast-action="open-card"]');
-    assert.equal(open.textContent, "Open Card");
+    assert.equal(open.textContent, "Open card");
     // A link to the Card's own address: the app opens it over the episode.
     assert.equal(open.getAttribute("href"), "/cards?cardId=card-1");
     assert.deepEqual(record.querySelectorAll(".dk-button--primary"), [open], "one filled button, the next step's");
@@ -517,7 +517,7 @@ describe("Podcast surface", () => {
     assert.equal(evidence.querySelector(".podcast-release-scheduled").dataset.fullyScheduled, "false");
   });
 
-  test("Create Card posts the version and shows the linked Card; an undated episode asks for its date first", async () => {
+  test("Create card posts the version and shows the linked Card; an undated episode asks for its date first", async () => {
     const { surface, documentList, calls } = harness({
       episodes: [episode("dated", { version: 5 })],
       routeId: "dated",

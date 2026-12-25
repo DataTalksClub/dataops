@@ -379,12 +379,12 @@ export function createWorkModel(context) {
           ? scopedCurrentOperatorId
             ? "No live tasks assigned to you or unassigned due today."
             : "No live tasks due today."
-          : "Live work data unavailable; tasks will appear here when /api/tasks is connected.",
+          : "Tasks could not be loaded.",
         items: todayItems,
       },
       {
         id: "missing-proof",
-        title: "Missing Proof",
+        title: "Missing proof",
         empty: !tasksLoaded
           ? "Live work data unavailable; missing-proof work cannot be confirmed."
           : work.cardTasksComplete

@@ -237,9 +237,6 @@ export function createDocumentsSurface(context) {
     primary.addEventListener("click", onPrimary);
     root.append(createPageHeader({
       title: "Documents",
-      subtitle: tab === "signing"
-        ? "Documents signed through the DataOps platform."
-        : "Important operations documents, kept in one place.",
       actions: [primary],
       documentRef,
     }));

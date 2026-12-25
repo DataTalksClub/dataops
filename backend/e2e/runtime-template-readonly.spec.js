@@ -96,7 +96,7 @@ test.describe('Git-authored runtime templates', () => {
       data: { faults: [{ method: 'GET', path: '/api/templates', status: 503 }] },
     });
     await page.goto('/templates');
-    await expect(page.getByText('Runtime templates unavailable')).toBeVisible();
+    await expect(page.getByText('Templates unavailable')).toBeVisible();
     await expect(page.locator('.runtime-template-inspector')).toContainText('Synthetic route failure (503)');
     // The Templates section also states its own load outcome (#204 slice 1).
     const templatesSummary = page.locator('[data-summary-id="tasks-templates"]');

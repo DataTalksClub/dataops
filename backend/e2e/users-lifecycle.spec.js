@@ -105,7 +105,7 @@ test.describe('Users: compact layout, and a person leaving', () => {
     await dialog.getByRole('button', { name: `Disable ${leaver.name}` }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.ops-users-outcome')).toHaveText(`${leaver.name} is now disabled. 2 open tasks went to ${heir.name}.`);
-    await expect(row(page, leaver.name)).toContainText('disabled');
+    await expect(row(page, leaver.name)).toContainText('Disabled');
     for (const task of tasks) {
       expect((await json(await request.get(`/api/tasks/${task.id}`))).assigneeId).toBe(heir.id);
     }
@@ -147,7 +147,7 @@ test.describe('Users: compact layout, and a person leaving', () => {
     await page.getByLabel('Default assignee').selectOption(person.id);
     await expect(page.locator('.ops-users-toast')).toHaveText(`New tasks now go to ${person.name}.`);
     expect((await json(await request.get('/api/team-members/default-assignee'))).defaultAssigneeId).toBe(person.id);
-    await expect(row(page, person.name)).toContainText('default assignee');
+    await expect(row(page, person.name)).toContainText('Default assignee');
     await expect(page.getByLabel('Default assignee')).toBeFocused();
 
     // Leave the workspace as it was for the specs that follow.

@@ -174,7 +174,8 @@ function goalsMarkup(plan, goals, goalSeriesMap, today) {
         ? html`<span class="mkt-num mkt-goal-row__progress">${escapeHtml(formatNumber(g.value, unit))} → ${escapeHtml(target)}</span>`
         : html`<span class="mkt-muted mkt-goal-row__progress">No target yet</span>`;
       return html`<li class="mkt-work-row mkt-goal-row row-open">
-        <a class="mkt-link mkt-work-row__title row-open__target" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
+        <a class="mkt-link mkt-work-row__title row-open__target"
+          href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
         ${progress}
         ${series.length ? html`<span class="mkt-goal-row__spark">${sparklineSvg(series, g)}</span>` : ""}
         ${statusBadge(g.status || "no-data", "goal")}
