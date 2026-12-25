@@ -20,6 +20,7 @@ import { GUEST_REMINDER_AUTOMATION_ID, guestReminderSummary, runGuestReminders }
 import { runNewsletterSendGates } from './newsletter/sendGateAlerts';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
+import { migrateContractDefinitions } from './sponsorContracts/migrateDefinitions';
 import { purgeExpiredSigningDocuments } from './sponsorContracts/trashRetention';
 import { writePortableExportArchive } from './export/archive';
 import { backupConfigFromEnv, writeRawDynamoBackup } from './export/dynamoBackup';
@@ -334,6 +335,14 @@ async function handleInvocation(
   }
 
   if (isDeploymentControlEvent(event)) {
+    const raw = event as { 'detail-type'?: string; detail?: { dataopsAction?: string } };
+    if (raw['detail-type'] === 'Data Migration' && raw.detail?.dataopsAction === 'migrate-contract-definitions') {
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(await migrateContractDefinitions(client!)),
+      };
+    }
     return {
       statusCode: 400,
       headers: { 'Content-Type': 'application/json' },

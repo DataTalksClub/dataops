@@ -1,11 +1,11 @@
-import { getContract, updateContract } from '../src/db/sponsorContracts';
+import { createContract, getContract, listContractAudit, updateContract } from '../src/db/sponsorContracts';
 import { reserveRecovery } from '../src/sponsorContracts/linkRecovery';
 import { decodeMimeBody } from './helpers/raw-mime';
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { TABLE_BOOKKEEPING } from '../src/db/tableNames';
+import { GetCommand, PutCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from '../src/db/tableNames';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
@@ -888,5 +888,39 @@ describe('esign request', () => {
     assert.equal(data(signed).contract.status, 'signed');
     const pdf = Buffer.from((await invoke('GET', base + '/pdf')).body, 'base64');
     assert.match(JSON.stringify(await extractPdfAgreementBlocks(pdf)), /\/s\/ Solo Signer/);
+  });
+
+  it('stores the YAML definition on Markdown-era contracts and templates once, changing nothing they render', async () => {
+    const text = ['Agreement', '', 'Student Details', '', 'Name: [field:name]', 'Option: [dropdown:option]', 'Fee: [field:tuition]', '',
+      '1. Scope', '', 'Text.', '', 'Signature: [signature:student]', 'Signature: [signature:instructor]'].join('\n');
+    const signers = [
+      { role: 'external', order: 0, name: 'Old Signer', email: TEST_SIGNER },
+      { role: 'external-2', order: 1, name: 'Esign Tester', email: 'staff@example.test' },
+    ];
+    const details = { name: 'Old Signer', email: TEST_SIGNER, option: 'Option 1', 'option.tuition': 'US$100' };
+    const old = await createContract(client, {
+      status: 'draft', signers, studentDetails: details,
+      document: { title: 'Old agreement', markdown: true, sourceText: text, choices: [{ option: 'Option 1', tuition: 'US$100' }], sha256: 'original', ownerSigns: true },
+    }, USER_ID);
+    const templateKey = { PK: 'CONTRACT_TEMPLATE#old-one', SK: 'CONTRACT_TEMPLATE#old-one' };
+    await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: {
+      ...templateKey, id: 'old-one', title: 'Old agreement', text, tuitionByOption: { 1: 'US$100' }, countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
+    } }));
+    const pdfText = async () => JSON.stringify(await extractPdfAgreementBlocks(Buffer.from((await invoke('GET', '/api/contracts/' + old.id + '/pdf?which=original')).body, 'base64')));
+    const before = await pdfText();
+    const audit = await listContractAudit(client, old.id);
+    const migrate = async () => data(await handler({ source: 'dataops.deploy', 'detail-type': 'Data Migration', detail: { dataopsAction: 'migrate-contract-definitions' } } as any, {}));
+
+    assert.deepEqual(await migrate(), { contracts: 1, templates: 1 });
+    const stored = (await getContract(client, old.id))!;
+    assert.match(stored.document.definition, /option\.tuition/);
+    assert.deepEqual([stored.document.sourceText, stored.document.sha256, stored.updatedAt, stored.version], [text, 'original', old.updatedAt, old.version + 1]);
+    assert.deepEqual(await listContractAudit(client, old.id), audit);
+    assert.match(before, /US\$100/);
+    assert.equal(await pdfText(), before);
+    const { Item } = await client.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: templateKey }));
+    assert.deepEqual(Object.keys(Item!).sort(), ['PK', 'SK', 'id', 'title', 'yaml']);
+
+    assert.deepEqual(await migrate(), { contracts: 0, templates: 0 });
   });
 });
