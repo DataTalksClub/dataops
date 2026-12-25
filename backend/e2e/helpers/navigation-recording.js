@@ -1,7 +1,7 @@
 // What a navigation shows and asks for, recorded while it happens.
 
 // Records, inside the page, every distinct thing the content area shows: its
-// headings plus any loading message. The recorder living through the click is
+// headings plus any loading message, written or announced. The recorder living through the click is
 // itself the proof that the application was not reloaded.
 async function recordStates(page) {
   await page.evaluate(() => {
@@ -9,7 +9,10 @@ async function recordStates(page) {
     const snapshot = () => {
       const visible = (element) => element.offsetParent !== null;
       const headings = [...main.querySelectorAll('h1,h2')].filter(visible).map((element) => element.textContent.trim());
-      const loading = [...new Set((main.innerText || '').match(/Loading[^\n.…]*/g) || [])];
+      // A skeleton carries its message as its accessible name, not as text.
+      const skeletons = [...main.querySelectorAll('[role="status"][aria-label^="Loading"]')].filter(visible)
+        .map((element) => element.getAttribute('aria-label'));
+      const loading = [...new Set([...((main.innerText || '').match(/Loading[^\n.…]*/g) || []), ...skeletons])];
       return JSON.stringify({ headings, loading });
     };
     window.__recordLinkStates = [snapshot()];

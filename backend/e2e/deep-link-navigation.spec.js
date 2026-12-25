@@ -316,7 +316,7 @@ test('a link to a Bookkeeping transaction reads its record in one wave and never
   expect(chainedReads(timeline)).toEqual([]);
   // Plans, then one loading state shaped like the record, then the record.
   const states = await statesOf(page);
-  expect([...new Set(states.flatMap((state) => state.loading))]).toEqual([]);
+  expect([...new Set(states.flatMap((state) => state.loading))]).toEqual(['Loading transaction']);
   expect(await page.locator('.bookkeeping-ledger, dialog[open]').count()).toBe(0);
   const painted = states.filter((state) => state.headings.includes('Synthetic Link Sponsor'));
   expect(painted.length).toBeGreaterThan(0);

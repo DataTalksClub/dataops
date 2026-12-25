@@ -396,7 +396,10 @@ test.describe("Inventory: units, a cancelled order and its credit note, what is 
       const row = page.locator('[data-inv="lamp"]');
       await expect(row).toBeVisible();
       const surface = await box(page.locator(".inventory-surface"));
-      const main = await box(page.locator("#main-content"));
+      // The content area without the strip reserved for its scrollbar.
+      const main = await page.locator("#main-content").evaluate((element) => ({
+        x: element.getBoundingClientRect().x + element.clientLeft, width: element.clientWidth,
+      }));
       expect(surface.width).toBe(896);
       // Centred in the content area, like the app's other constrained pages.
       expect(Math.abs((surface.x - main.x) - (main.x + main.width - surface.x - surface.width))).toBeLessThanOrEqual(2);
