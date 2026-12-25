@@ -71,12 +71,10 @@ export interface EsignDocument {
   signingLinkDays?: number;
   /** Generated from the lightweight SoW template: its signed copy becomes the deal's SoW document. */
   sow?: boolean;
-  /** Markdown-template document (sponsorContracts/markdownTemplate.ts): the agreement
-   * lives in sourceText with bracketed UI markers and renders on demand; there is no
-   * frozen source PDF. Set when a template copy is sent. */
+  /** Issued from a definition: the contract is `definition` (contractDefinition.ts)
+   * and renders on demand; there is no frozen source PDF. */
   markdown?: boolean;
-  sourceText?: string;
-  choices?: { option: string; tuition: string }[];
+  definition?: string;
 }
 
 export interface ContractRecord {

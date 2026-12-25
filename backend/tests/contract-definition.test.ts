@@ -7,8 +7,7 @@ import {
   type AgreementValues, type ContractDefinition,
 } from '../src/sponsorContracts/contractDefinition';
 import { renderDefinitionPdf, signatureInkTransform } from '../src/sponsorContracts/contractPdf';
-import { legacyDefinition } from '../src/sponsorContracts/legacyDefinition';
-import { parseContractTemplate, templateDefinition, templateYaml } from '../src/sponsorContracts/templates';
+import { parseContractTemplate } from '../src/sponsorContracts/templates';
 import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
 
 const fixture = (name: string) => readFileSync(new URL('../../docs/contract-definitions/' + name + '.yaml', import.meta.url), 'utf8');
@@ -44,7 +43,7 @@ describe('contract definition (YAML)', () => {
     assert.equal(typeof parseDefinition('title: Bare'), 'object');
     assert.equal(typeof parseDefinition('sections: nonsense\nelements: 3\nparties: []'), 'object');
     assert.equal(typeof parseContractTemplate('t', { yaml: 'title: Bare' }, 'tester'), 'object');
-    assert.equal(typeof parseContractTemplate('t', { text: 'old format', tuitionByOption: {} }, 'tester'), 'string');
+    assert.equal(typeof parseContractTemplate('t', { text: 'not a definition' }, 'tester'), 'string');
   });
 
   it('declares elements explicitly: type, who fills it, items with their data', () => {
@@ -134,25 +133,6 @@ describe('contract definition (YAML)', () => {
     assert.match(text, /Programme A/);
     assert.match(text, /Review submitted homework/);
     assert.match(text, /Weg 1, 1010 Wien, Austria/);
-  });
-
-  it('converts a pre-YAML student template and renders it like the YAML conversion', async () => {
-    const legacy = legacyDefinition('T', [
-      'Agreement', '', 'Student Details', '', 'Full legal name: [field:name]', 'Address: [field:address]', 'Option: [dropdown:option]',
-      'Tuition: [field:tuition]', 'Deadline: [field:deadline]', '', '1. Scope', '', 'Text.', '', 'Signature: [signature:student]', 'Date: [date:instructor]',
-    ].join('\n'), [{ option: 'Option 1', tuition: 'US$100' }], { name: 'Esign Tester', email: 'staff@example.test' });
-    const elements = Object.fromEntries(definitionElements(legacy).map((element) => [element.id, element]));
-    assert.equal(elements.deadline.filledBy, 'sender');
-    assert.equal(elements.address.filledBy, 'signer');
-    assert.deepEqual(elements.option.items, [{ value: 'Option 1', data: { tuition: 'US$100' } }]);
-    const values: AgreementValues = { name: 'Jamie', email: 'j@example.test', address: 'Street 1', deadline: '2027-01-05', option: 'Option 1', 'option.tuition': 'US$100' };
-    const text = await textOf(await renderDefinitionPdf(legacy, values, { signer: { name: 'Jamie', date: '2026-12-19' }, countersigner: { name: 'Esign Tester', date: '2026-12-20' } }));
-    assert.match(text, /Tuition: US\$100/);
-    assert.match(text, /\/s\/ Jamie/);
-    assert.match(text, /2026-12-20/);
-    const template = { id: 'old', title: 'T', text: 'Old\n\nName: [field:name]', tuitionByOption: {}, countersigner: { name: 'A', email: 'a@example.test' }, createdAt: '', createdBy: '' };
-    assert.match(templateYaml(template), /\{\{name\}\}/);
-    assert.equal(templateDefinition(template).sections.length, 1);
   });
 
   it('renders values, signatures and dates from the signing roles', async () => {

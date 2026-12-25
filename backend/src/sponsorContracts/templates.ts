@@ -1,22 +1,15 @@
 import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import yaml from 'js-yaml';
 import { TABLE_SPONSOR_CRM } from '../db/tableNames';
 import { definitionTitle, parseDefinition, type ContractDefinition } from './contractDefinition';
-import { legacyDefinition } from './legacyDefinition';
 
 /** A reusable contract definition, for projects that issue many identical
  * contracts. A one-off contract does not need one: it is issued straight
- * from a definition. Templates saved before the YAML format carry their
- * Markdown `text` and are converted when read (legacyDefinition.ts). */
+ * from a definition. */
 export interface ContractTemplate {
   id: string;
   title: string;
   /** The contract definition (contractDefinition.ts). */
-  yaml?: string;
-  /** Pre-YAML templates only. */
-  text?: string;
-  tuitionByOption?: Record<string, string>;
-  countersigner?: { name: string; email: string };
+  yaml: string;
   createdAt: string;
   createdBy: string;
 }
@@ -28,15 +21,7 @@ export function parseContractTemplate(id: string, body: Record<string, unknown>,
 }
 
 /** The definition a template stands for. */
-export function templateDefinition(template: ContractTemplate): ContractDefinition {
-  if (template.yaml) return parseDefinition(template.yaml) as ContractDefinition;
-  const choices = Object.keys(template.tuitionByOption || {}).sort().map((n) => ({ option: 'Option ' + n, tuition: template.tuitionByOption![n] }));
-  return legacyDefinition(template.title, template.text || '', choices, template.countersigner || { name: '', email: '' });
-}
-
-/** The YAML text of a template's definition (what a contract snapshots). */
-export const templateYaml = (template: ContractTemplate): string => template.yaml
-  || yaml.dump(templateDefinition(template), { lineWidth: -1, noRefs: true });
+export const templateDefinition = (template: ContractTemplate): ContractDefinition => parseDefinition(template.yaml) as ContractDefinition;
 
 const templateKey = (id: string) => ({ PK: 'CONTRACT_TEMPLATE#' + id, SK: 'CONTRACT_TEMPLATE#' + id });
 

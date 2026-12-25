@@ -41,10 +41,9 @@ import { createDealAttachment } from '../db/dealAttachments';
 import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
-import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate, templateDefinition, templateYaml, type ContractTemplate } from '../sponsorContracts/templates';
+import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate, templateDefinition, type ContractTemplate } from '../sponsorContracts/templates';
 import { compileDefinition, definitionCountersigner, issueValues, parseDefinition, proofValues, signerDetails, type ContractDefinition } from '../sponsorContracts/contractDefinition';
 import { renderDefinitionPdf, type MarkdownSignatures } from '../sponsorContracts/contractPdf';
-import { snapshotDefinition } from '../sponsorContracts/legacyDefinition';
 
 // Kept separate from http.json: also sends Cache-Control: no-store and Referrer-Policy: no-referrer, plus optional extraHeaders.
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
@@ -632,11 +631,11 @@ const isFormContract = (contract: Record<string, any>) => Boolean(contract.templ
  * it has one, otherwise the template it was copied from. */
 async function draftDefinition(client: DynamoDBDocumentClient, contract: Record<string, any>): Promise<{ definition: ContractDefinition; yaml: string } | undefined> {
   if (contract.document?.markdown) {
-    const definition = snapshotDefinition(contract.document, contract.signers || []);
+    const definition = parseDefinition(contract.document.definition) as ContractDefinition;
     return { definition, yaml: contract.document.definition || '' };
   }
   const template = contract.templateId ? await getContractTemplate(client, contract.templateId) : undefined;
-  return template ? { definition: templateDefinition(template), yaml: templateYaml(template) } : undefined;
+  return template ? { definition: templateDefinition(template), yaml: template.yaml } : undefined;
 }
 
 /** Fills a draft with the sender's values, as given, and records the
@@ -994,7 +993,7 @@ async function handleSigningRequest(
           if (current.document.review) {
             return await respondPdf(client, { ...current, document: { ...current.document, source: current.document.review } }, 'draft', disposition);
           }
-          const bytes = await renderDefinitionPdf(snapshotDefinition(current.document, current.signers || []), current.studentDetails);
+          const bytes = await renderDefinitionPdf(parseDefinition(current.document.definition) as ContractDefinition, current.studentDetails);
           return pdfResponse(contractId, bytes, 'draft', disposition);
         } catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
       }
@@ -1018,7 +1017,7 @@ async function handleSigningRequest(
       || !block.rows.some(([label, value]) => label === 'Date' && value === 'Date')) : extracted;
     const defaults = !isFormContract(current) && current.document && (ownerSigns || signers.length === 1)
       ? await recipientDefaults(await readFile(current.document.source), ownerSigns) : undefined;
-    const form = current.document?.markdown ? compileDefinition(snapshotDefinition(current.document, current.signers || [])) : undefined;
+    const form = current.document?.markdown ? compileDefinition(parseDefinition(current.document.definition) as ContractDefinition) : undefined;
     const markdown = form ? {
       elements: form.elements,
       details: current.document.review?.details || current.studentDetails,
@@ -1119,7 +1118,7 @@ async function handleSigningRequest(
   if (contract.document?.markdown) {
     if (isMarkdownDetails) {
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const formDefinition = snapshotDefinition(contract.document, signers);
+      const formDefinition = parseDefinition(contract.document.definition) as ContractDefinition;
       const details = signerDetails(body?.details, formDefinition, signer.email, contract.studentDetails);
       let bytes: Buffer;
       try {
@@ -1250,7 +1249,7 @@ async function handleSigningRequest(
       signer: { name: byOrder[0].typedName || byOrder[0].name, ink: byOrder[0].ink, date: berlinDate(new Date(byOrder[0].signedAt || now)) },
       ...(byOrder[1] && { countersigner: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) } }),
     };
-    prepared = Buffer.from(await renderDefinitionPdf(snapshotDefinition(contract.document!, nextSigners), contract.document!.review.details, signatures));
+    prepared = Buffer.from(await renderDefinitionPdf(parseDefinition(contract.document!.definition) as ContractDefinition, contract.document!.review.details, signatures));
   }
   const bytes = contract.document
     ? await renderSignedDocumentPdf(prepared!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
