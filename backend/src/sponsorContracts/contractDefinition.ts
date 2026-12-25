@@ -1,6 +1,4 @@
 import yaml from 'js-yaml';
-import { validContractEmail } from '../db/sponsorContracts';
-import { realDate } from '../sponsorCrm/model';
 
 /**
  * The one contract definition format: a YAML document. It declares the
@@ -25,7 +23,6 @@ export interface DefinitionElement {
   type: 'text' | 'date' | 'dropdown' | 'signature';
   filledBy: 'sender' | 'signer';
   label?: Localized;
-  required: boolean;
   items?: DefinitionItem[];
 }
 
@@ -57,8 +54,8 @@ export type MarkdownBlock =
 
 export const MAX_DEFINITION_BYTES = 200_000;
 
-const singleLine = (value: unknown, limit: number) => typeof value === 'string'
-  && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
+/** A value as text: nothing given is blank. */
+const valueText = (value: unknown) => (value === undefined || value === null ? '' : String(value).trim());
 
 const isObject = (value: unknown): value is Raw => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -156,13 +153,13 @@ function* partyInputs(def: ContractDefinition): Generator<{ id: string; spec: Ra
  * sender), the declared elements list and the inputs declared inside parties. */
 export function definitionElements(def: ContractDefinition): DefinitionElement[] {
   const elements: DefinitionElement[] = [
-    { id: 'name', type: 'text', filledBy: 'signer', required: true, label: 'Name' },
-    { id: 'email', type: 'text', filledBy: 'sender', required: true, label: 'Email' },
+    { id: 'name', type: 'text', filledBy: 'signer', label: 'Name' },
+    { id: 'email', type: 'text', filledBy: 'sender', label: 'Email' },
   ];
   const known = new Set(elements.map((item) => item.id));
   for (const raw of def.elements) {
-    const id = typeof raw.id === 'string' ? raw.id : '';
-    if (!/^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(id) || known.has(id)) continue;
+    const id = valueText(raw.id);
+    if (!id || known.has(id)) continue;
     known.add(id);
     const type = ['text', 'date', 'dropdown', 'signature'].includes(raw.type) ? raw.type : 'text';
     const items = Array.isArray(raw.items) ? raw.items.filter((item: unknown) => isObject(item) || typeof item === 'string').map((item: unknown): DefinitionItem => {
@@ -171,14 +168,14 @@ export function definitionElements(def: ContractDefinition): DefinitionElement[]
       return { value: String(entry.value ?? ''), ...(entry.label !== undefined && { label: entry.label }),
         ...(isObject(entry.data) && { data: Object.fromEntries(Object.entries(entry.data).map(([key, value]) => [key, String(value)])) }) };
     }) : undefined;
-    elements.push({ id, type, filledBy: raw.filled_by === 'sender' ? 'sender' : 'signer', required: raw.required !== false,
+    elements.push({ id, type, filledBy: raw.filled_by === 'sender' ? 'sender' : 'signer',
       ...(raw.label !== undefined && { label: raw.label }), ...(type === 'dropdown' && { items: items || [] }) });
   }
   for (const input of partyInputs(def)) {
     if (known.has(input.id)) continue;
     known.add(input.id);
     const [, ...path] = input.id.split('.');
-    elements.push({ id: input.id, type: 'text', filledBy: input.filledBy, required: input.spec.required !== false,
+    elements.push({ id: input.id, type: 'text', filledBy: input.filledBy,
       label: input.spec.label ?? path.join(' ') });
   }
   return elements;
@@ -190,31 +187,17 @@ const itemFor = (element: DefinitionElement, value: string) => element.items?.fi
 
 const isInputElement = (element: DefinitionElement) => element.type !== 'signature' && !['name', 'email'].includes(element.id);
 
-/** Operator input at issue time. The invited signer's name and email are
- * always required; the sender cannot reuse the countersigner's email. An
- * element filled by the sender must be given; one filled by the signer may
- * be prefilled or left for the signer. A dropdown value must be one of its
- * items. Keys the definition does not declare are ignored. */
-export function issueValues(input: Record<string, unknown>, def: ContractDefinition): AgreementValues | undefined {
-  const name = singleLine(input.name, 400);
-  const email = singleLine(input.email, 254).toLowerCase();
-  const countersignerEmail = String(partyLiteral(def, 'countersigner', 'email') || '').toLowerCase();
-  if (!name || !validContractEmail(email) || (countersignerEmail && email === countersignerEmail)) return;
-  const values: AgreementValues = { name, email };
+/** The sender's values at issue time, as given: nothing is checked. An
+ * element left out stays blank (the signer completes the ones they fill), and
+ * the data of a chosen dropdown item follows the choice. */
+export function issueValues(input: Record<string, unknown>, def: ContractDefinition): AgreementValues {
+  const values: AgreementValues = { name: valueText(input.name), email: valueText(input.email).toLowerCase() };
   for (const element of definitionElements(def).filter(isInputElement)) {
-    const raw = input[element.id];
-    const value = raw === undefined || raw === '' ? '' : singleLine(raw, 400);
-    if (raw !== undefined && raw !== '' && !value) return;
-    if (!value && element.filledBy === 'sender' && element.required) return;
-    if (value && !validElementValue(element, value)) return;
-    values[element.id] = value;
-    Object.assign(values, itemData(element, value));
+    values[element.id] = valueText(input[element.id]);
+    Object.assign(values, itemData(element, values[element.id]));
   }
   return values;
 }
-
-const validElementValue = (element: DefinitionElement, value: string) => element.type === 'dropdown'
-  ? Boolean(itemFor(element, value)) : element.type !== 'date' || realDate(value);
 
 const itemData = (element: DefinitionElement, value: string): AgreementValues => Object.fromEntries(
   Object.entries(itemFor(element, value)?.data || {}).map(([key, entry]) => [element.id + '.' + key, entry]));
@@ -233,24 +216,17 @@ export function proofValues(def: ContractDefinition): AgreementValues {
   return values;
 }
 
-/** The signer's own submission on the signing page. Every element the
- * signer fills is required unless the definition says `required: false`;
- * what the sender filled keeps the operator's value (`prefilled`), which
- * always wins. */
-export function signerDetails(input: unknown, def: ContractDefinition, signerEmail: string, prefilled: AgreementValues | undefined): AgreementValues | undefined {
-  if (!isObject(input)) return;
-  const value = (key: string) => typeof input[key] === 'string' ? (input[key] as string).trim() : '';
-  const details: AgreementValues = { name: value('name'), email: signerEmail };
-  const optional = new Set<string>();
+/** The signer's submission on the signing page, as given: nothing is
+ * checked. An element the sender fills keeps the sender's value (`prefilled`),
+ * whatever the submission says. */
+export function signerDetails(input: unknown, def: ContractDefinition, signerEmail: string, prefilled: AgreementValues | undefined): AgreementValues {
+  const given = isObject(input) ? input : {};
+  const details: AgreementValues = { name: valueText(given.name), email: signerEmail };
   for (const element of definitionElements(def).filter(isInputElement)) {
-    const given = element.filledBy === 'sender' ? prefilled?.[element.id] || '' : value(element.id);
-    if (given && !validElementValue(element, given)) return;
-    details[element.id] = given;
-    Object.assign(details, itemData(element, given));
-    if (!element.required) optional.add(element.id);
+    details[element.id] = element.filledBy === 'sender' ? prefilled?.[element.id] || '' : valueText(given[element.id]);
+    Object.assign(details, itemData(element, details[element.id]));
   }
-  const bad = Object.entries(details).some(([key, entry]) => (!entry && !optional.has(key)) || entry.length > 400 || /[\x00-\x1f\x7f]/.test(entry));
-  return bad ? undefined : details;
+  return details;
 }
 
 /** The literal value of a party field, when the definition gives one. */
@@ -259,21 +235,20 @@ export function partyLiteral(def: ContractDefinition, role: string, field: strin
   return isObject(party) && typeof party[field] === 'string' ? party[field] : '';
 }
 
-/** The countersigner declared by the definition, if any: a party under the
- * role `countersigner` with a literal name and email. */
+/** The countersigner the definition declares, if any: the party under the
+ * role `countersigner`. Without one the contract has a single signer. */
 export function definitionCountersigner(def: ContractDefinition): { name: string; email: string } | undefined {
-  const name = partyLiteral(def, 'countersigner', 'name');
-  const email = partyLiteral(def, 'countersigner', 'email').toLowerCase();
-  return name && validContractEmail(email) ? { name, email } : undefined;
+  if (!isObject(def.parties.countersigner)) return undefined;
+  return { name: partyLiteral(def, 'countersigner', 'name'), email: partyLiteral(def, 'countersigner', 'email').trim().toLowerCase() };
 }
 
 // ---------------------------------------------------------------------------
 // Compilation: definition -> the blocks the PDF and the signing page render.
 
-const REF = /\{\{\s*([A-Za-z][A-Za-z0-9_.]*)\s*\}\}/g;
+const REF = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const roleOf = (name: string): SigningRole | undefined => (name === 'signer' || name === 'countersigner' ? name : undefined);
 
-interface Compiler { def: ContractDefinition; ids: Set<string> }
+interface Compiler { def: ContractDefinition; ids: Set<string>; signatures: Map<string, SigningRole> }
 
 function textSegments(ctx: Compiler, text: string): MarkerSegment[] {
   const out: MarkerSegment[] = [];
@@ -291,7 +266,8 @@ function textSegments(ctx: Compiler, text: string): MarkerSegment[] {
     const ref = match[1];
     const [kind, role] = ref.split('.');
     let segment: MarkerSegment | undefined;
-    if (ctx.ids.has(ref)) segment = { element: ref };
+    if (ctx.signatures.has(ref)) segment = { signature: ctx.signatures.get(ref)! };
+    else if (ctx.ids.has(ref)) segment = { element: ref };
     else if (kind === 'signature' && roleOf(role)) segment = { signature: roleOf(role)! };
     else if (kind === 'date' && roleOf(role)) segment = { date: roleOf(role)! };
     if (!segment) continue;
@@ -433,7 +409,11 @@ export function compileDefinition(def: ContractDefinition): CompiledContract {
   // An element is referenced by its id; the data an item of a dropdown
   // carries is referenced as `id.key`.
   const ids = new Set(elements.flatMap((element) => [element.id, ...(element.items || []).flatMap((item) => Object.keys(item.data || {}).map((key) => element.id + '.' + key))]));
-  const ctx: Compiler = { def, ids };
+  // A signature element is signed by whoever fills it: the signer, or the
+  // sender's side (the countersigner).
+  const signatures = new Map(elements.filter((element) => element.type === 'signature')
+    .map((element): [string, SigningRole] => [element.id, element.filledBy === 'sender' ? 'countersigner' : 'signer']));
+  const ctx: Compiler = { def, ids, signatures };
   const blocks: MarkdownBlock[] = [];
   for (const section of def.sections) {
     if (!isObject(section)) continue;

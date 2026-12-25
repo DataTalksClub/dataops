@@ -733,7 +733,8 @@ describe('esign request', () => {
       name: 'Éva Test', address: '', email: TEST_SIGNER, project: 'Demo project',
       option: 'Option 2', deadline: '2027-01-05', company: 'none',
     };
-    assert.equal((await invoke('PATCH', base + '/draft', { ...prefill, option: 'Option 9' })).statusCode, 400);
+    // Values are never checked, only filled in.
+    assert.equal((await invoke('PATCH', base + '/draft', { option: 'Option 9', deadline: 'soon' })).statusCode, 200);
     // The address may be left empty at issue time; the student completes it.
     const filled = await invoke('PATCH', base + '/draft', prefill);
     assert.equal(filled.statusCode, 200, filled.body);
@@ -784,7 +785,7 @@ describe('esign request', () => {
       option: 'Option 2', deadline: '2027-01-05', company: 'none',
     };
     // Signing needs an email the invitation was sent to: a different one is ignored, the invited one is used.
-    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, address: '' } })).statusCode, 400);
+    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, address: '' } })).statusCode, 200);
     // The student cannot move the payment deadline: a submitted deadline is
     // ignored, and the stored details keep the issue-time deadline.
     const tampered = await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, deadline: '2027-03-01' } });
@@ -801,8 +802,8 @@ describe('esign request', () => {
     assert.match(filledText, /Option 2/);
     assert.match(filledText, /2027-01-05/);
     assert.doesNotMatch(filledText, /2027-03-01/);
-    // The typed name must be the name from the submitted details, not the prefill.
-    assert.equal((await invoke('POST', base + '/sign', { token, typedName: prefill.name, consent: true, reviewHash, drawnInk: ink })).statusCode, 400);
+    // The signature binds to the reviewed document, never to a stale one.
+    assert.equal((await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash: 'stale', drawnInk: ink })).statusCode, 409);
     const accepted = await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash, drawnInk: ink });
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.equal(data(accepted).awaitingRole, 'external-2');
@@ -873,10 +874,12 @@ describe('esign request', () => {
     assert.equal(page.agreementBlocks.filter((block: any) => block.type === 'row').length, 3);
     const ink = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
     const submitted = { name: 'Robin Test', email: TEST_SIGNER, 'signer.address': 'Musterweg 1, Berlin', 'signer.tax_id': '12/345/67890' };
-    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, 'signer.tax_id': '' } })).statusCode, 400);
+    const without = await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, 'signer.tax_id': '' } });
+    assert.equal(without.statusCode, 200, without.body);
     const saved = await invoke('POST', base + '/markdown-details', { token, details: submitted });
     assert.equal(saved.statusCode, 200, saved.body);
     const reviewHash = data(saved).sha256;
+    assert.notEqual(reviewHash, data(without).sha256, 'the tax number is bound into the document hash');
     const accepted = await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash, drawnInk: ink });
     assert.equal(accepted.statusCode, 200, accepted.body);
     const ownerMail = decodeMimeBody(Buffer.from(sentMail.at(-1).raw, 'base64url').toString());
@@ -904,15 +907,13 @@ describe('esign request', () => {
       'title: One-off Freelance Agreement',
       'parties:',
       '  countersigner: {name: Esign Tester, email: staff@example.test}',
-      '  signer: {name: {element: name}, tax_id: {filled_by: signer, required: false}}',
+      '  signer: {name: {element: name}, tax_id: {filled_by: signer}}',
       'sections:',
       '  - heading: Services',
       '    body: "Contractor {{name}}, tax number {{signer.tax_id}}."',
       'signatures: [signer, countersigner]',
     ].join('\n');
     assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: 'title: [unclosed', name: 'A', email: TEST_SIGNER })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: 'title: No countersigner', name: 'A', email: TEST_SIGNER })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/contracts/issue', { yaml: yamlText, name: 'Vee Example', email: 'staff@example.test' })).statusCode, 400);
     const issued = await invoke('POST', '/api/contracts/issue', { yaml: yamlText, name: 'Vee Example', email: TEST_SIGNER });
     assert.equal(issued.statusCode, 200, issued.body);
     const base = '/api/contracts/' + data(issued).id;
@@ -928,5 +929,21 @@ describe('esign request', () => {
     const page = data(await invoke('GET', base + '/signing?token=' + token));
     assert.equal(page.markdown.details.name, 'Vee Example');
     assert.ok(page.agreementBlocks.length > 0);
+  });
+
+  it('signs a contract that declares no countersigner with its one signer', async () => {
+    const yamlText = ['title: Declaration', 'sections:', '  - body: "I, {{name}}, agree."', 'signatures: [signer]'].join('\n');
+    const issued = await invoke('POST', '/api/contracts/issue', { yaml: yamlText, name: 'Solo Signer', email: TEST_SIGNER });
+    assert.equal(issued.statusCode, 200, issued.body);
+    assert.equal(data(issued).signers.length, 1);
+    const base = '/api/contracts/' + data(issued).id;
+    const sent = data(await invoke('POST', base + '/send', { linkOnly: true }));
+    const token = new URL(sent.signingUrls.external).searchParams.get('token');
+    const saved = data(await invoke('POST', base + '/markdown-details', { token, details: { name: 'Solo Signer' } }));
+    const signed = await invoke('POST', base + '/sign', { token, typedName: 'Solo Signer', consent: true, reviewHash: saved.sha256 });
+    assert.equal(signed.statusCode, 200, signed.body);
+    assert.equal(data(signed).contract.status, 'signed');
+    const pdf = Buffer.from((await invoke('GET', base + '/pdf')).body, 'base64');
+    assert.match(JSON.stringify(await extractPdfAgreementBlocks(pdf)), /\/s\/ Solo Signer/);
   });
 });

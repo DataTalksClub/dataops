@@ -399,11 +399,11 @@ test("markdown template renders its fields inline inside the agreement text", as
   ];
   const markdown = {
     elements: [
-      { id: "name", type: "text", filledBy: "signer", required: true },
-      { id: "email", type: "text", filledBy: "sender", required: true },
-      { id: "address", type: "text", filledBy: "signer", required: true },
-      { id: "deadline", type: "date", filledBy: "sender", required: true },
-      { id: "option", type: "dropdown", filledBy: "signer", required: true, items: [
+      { id: "name", type: "text", filledBy: "signer" },
+      { id: "email", type: "text", filledBy: "sender" },
+      { id: "address", type: "text", filledBy: "signer" },
+      { id: "deadline", type: "date", filledBy: "sender" },
+      { id: "option", type: "dropdown", filledBy: "signer", items: [
         { value: "Option 1", data: { tuition: "US$1,599" } }, { value: "Option 2", data: { tuition: "US$799" } }] },
     ],
     details: {
@@ -423,7 +423,7 @@ test("markdown template renders its fields inline inside the agreement text", as
   assert.ok(html.indexOf('name="address"') > docIndex, "address input inside the document flow");
   assert.ok(html.indexOf('name="name"') > docIndex, "name input inside the document flow");
   assert.ok(html.indexOf('name="option"') > docIndex, "option select inside the document flow");
-  assert.match(html, /<select class="contract-sign__md-input" name="option" required>/);
+  assert.match(html, /<select class="contract-sign__md-input" name="option">/);
   // Data an item of the dropdown carries follows the selection as text.
   assert.match(html, /data-derive-from="option" data-derive-key="tuition">US\$799</);
   // The payment deadline is static text in the flow, never an input.
@@ -458,11 +458,11 @@ test("markdown signing saves the details first, then signs against their hash", 
   ];
   const markdown = {
     elements: [
-      { id: "name", type: "text", filledBy: "signer", required: true },
-      { id: "email", type: "text", filledBy: "sender", required: true },
-      { id: "address", type: "text", filledBy: "signer", required: true },
-      { id: "deadline", type: "date", filledBy: "sender", required: true },
-      { id: "option", type: "dropdown", filledBy: "signer", required: true, items: [
+      { id: "name", type: "text", filledBy: "signer" },
+      { id: "email", type: "text", filledBy: "sender" },
+      { id: "address", type: "text", filledBy: "signer" },
+      { id: "deadline", type: "date", filledBy: "sender" },
+      { id: "option", type: "dropdown", filledBy: "signer", items: [
         { value: "Option 1", data: { tuition: "US$1,599" } }, { value: "Option 2", data: { tuition: "US$799" } }] },
     ],
     details: {
@@ -513,14 +513,14 @@ test("paired rows render side by side, a signer-completed element is an input an
     [{ type: "li", marker: "- ", gap: false, segments: [{ text: "English" }] }],
   ] };
   const elements = [
-    { id: "signer.tax_id", type: "text", filledBy: "signer", required: false },
-    { id: "rate", type: "text", filledBy: "sender", required: true },
+    { id: "signer.tax_id", type: "text", filledBy: "signer" },
+    { id: "rate", type: "text", filledBy: "sender" },
   ];
   const context = { details: { "signer.tax_id": "", rate: "75 EUR" }, elements, editable: true, signers: [], longDate: String };
   const html = markdownRowHtml(row, (block) => block.segments ? markdownBlockHtml(block, context) : "<p>" + block.text + "</p>");
   assert.match(html, /^<div class="contract-sign__md-row"><div class="contract-sign__md-cell">.*<\/div><div class="contract-sign__md-cell"><p class="contract-sign__md-li">- English<\/p><\/div><\/div>$/);
-  // Optional (required: false) means no required attribute.
-  assert.match(html, /<input type="text" class="contract-sign__md-input" name="signer.tax_id" maxlength="400" value="">/);
+  // Nothing on the page is mandatory: no required attribute, no length limit.
+  assert.match(html, /<input type="text" class="contract-sign__md-input" name="signer.tax_id" value="">/);
   assert.doesNotMatch(html, /name="rate"/);
   assert.match(html, /<strong> <\/strong>/);
   assert.match(html, /<span class="contract-sign__md-value">75 EUR<\/span>/);

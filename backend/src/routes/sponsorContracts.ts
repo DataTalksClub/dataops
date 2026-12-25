@@ -43,7 +43,7 @@ import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate, templateDefinition, templateYaml, type ContractTemplate } from '../sponsorContracts/templates';
-import { compileDefinition, definitionCountersigner, issueValues, parseDefinition, proofValues, signerDetails, type AgreementValues, type ContractDefinition } from '../sponsorContracts/contractDefinition';
+import { compileDefinition, definitionCountersigner, issueValues, parseDefinition, proofValues, signerDetails, type ContractDefinition } from '../sponsorContracts/contractDefinition';
 import { renderDefinitionPdf, type MarkdownSignatures } from '../sponsorContracts/contractPdf';
 import { snapshotDefinition } from '../sponsorContracts/legacyDefinition';
 
@@ -409,6 +409,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       }
       return await respondPdf(client, contract, which);
     } catch (error) {
+      if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
       return json(503, { error: 'Stored PDF is unavailable: ' + String((error as Error).message || error), code: 'contract_pdf_unavailable' });
     }
   }
@@ -451,7 +452,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     const expiresDays = Number((body || {}).expiresDays || DEFAULT_TOKEN_TTL_DAYS);
     if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
     if (isFormContract(contract) && contract.status !== 'draft' && !reqPath.endsWith('/resend') && pendingSigner(contract)?.order === 0) {
-      return json(409, { error: 'The student already has an invitation. Use resend to replace it.' });
+      return json(409, { error: 'The signer already has an invitation. Use resend to replace it.' });
     }
     if (isFormContract(contract) && contract.status === 'draft') {
       if (!contract.studentDetails) return json(409, { error: 'Fill in the draft before sending it.' });
@@ -624,8 +625,6 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   return json(404, { error: 'Not found' });
 }
 
-const PREFILL_ERROR = 'Provide the signer name and a valid email (not the countersigner\'s), a value for every element the sender fills, and an item the definition lists for every dropdown given. Elements the signer fills may be left empty.';
-
 /** A contract issued from a definition: a template copy, or a one-off
  * contract that carries its own definition (no template involved). */
 const isFormContract = (contract: Record<string, any>) => Boolean(contract.templateId || contract.document?.markdown);
@@ -641,25 +640,24 @@ async function draftDefinition(client: DynamoDBDocumentClient, contract: Record<
   return template ? { definition: templateDefinition(template), yaml: templateYaml(template) } : undefined;
 }
 
-/** Fills a draft with the sender's values and records the signers. */
+/** Fills a draft with the sender's values, as given, and records the
+ * signers: the invited one, then the countersigner when there is one. */
 async function fillDraft(client: DynamoDBDocumentClient, contract: Record<string, any>, definition: ContractDefinition,
   body: Record<string, unknown> | null, actorId: string): Promise<LambdaResponse> {
-  const details = body && issueValues(body, definition);
+  if (!body) return json(400, { error: 'Invalid JSON' });
+  const details = issueValues(body, definition);
   const countersigner = definitionCountersigner(definition);
-  if (!details) return json(400, { error: PREFILL_ERROR });
-  if (!countersigner) return json(400, { error: 'The definition needs a countersigner: a parties.countersigner with a literal name and email.' });
   try {
-    await renderDefinitionPdf(definition, details);
     const updated = await updateContract(client, contract, {
       studentDetails: details,
+      document: { ...contract.document, ownerSigns: Boolean(countersigner) },
       signers: [
         { role: 'external', order: 0, name: details.name, email: details.email },
-        { role: 'external-2', order: 1, ...countersigner },
+        ...(countersigner ? [{ role: 'external-2', order: 1, ...countersigner }] : []),
       ],
     }, { actorId, action: 'draft-filled' });
     return json(200, { ...publicContract(updated), studentDetails: details });
   } catch (error) {
-    if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
     if (contractVersionConflict(error)) return json(409, { error: 'The draft changed. Reload it before trying again.' });
     throw error;
   }
@@ -697,10 +695,8 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     const template = parseContractTemplate(id, body, actor(event));
     if (typeof template === 'string') return json(400, { error: template });
     try {
-      await renderDefinitionPdf(templateDefinition(template), proofValues(templateDefinition(template)));
       await saveContractTemplate(client, template);
     } catch (error) {
-      if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
       if (contractVersionConflict(error)) return json(409, { error: 'This ID is already in use. Create a new ID for a revised template.' });
       throw error;
     }
@@ -715,7 +711,6 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     // anything, so a broken layout is caught before a copy goes out.
     const definition = templateDefinition(template);
     const details = body && Object.keys(body).length ? issueValues(body, definition) : proofValues(definition);
-    if (!details) return json(400, { error: PREFILL_ERROR });
     try {
       const bytes = await renderDefinitionPdf(definition, details);
       return pdfResponse(id, bytes, 'preview', 'inline');
@@ -1094,9 +1089,6 @@ async function handleSigningRequest(
   const isRecipientDetails = reqPath.endsWith('/recipient-details');
   const isMarkdownDetails = reqPath.endsWith('/markdown-details');
   let recipientReview: ReturnType<typeof recipientFields>;
-  if (isSign && contract.templateId && !contract.document?.markdown && !ownerApproval && typedName !== signer.name) {
-    return json(400, { error: 'Use the full legal name on the agreement.' });
-  }
   if (!isDecline && contract.document && !isFormContract(contract)) {
     const source = await readFile(contract.document.source);
     const blocks = await extractPdfAgreementBlocks(source);
@@ -1142,12 +1134,11 @@ async function handleSigningRequest(
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
       const formDefinition = snapshotDefinition(contract.document, signers);
       const details = signerDetails(body?.details, formDefinition, signer.email, contract.studentDetails);
-      if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {
         bytes = Buffer.from(await renderDefinitionPdf(formDefinition, details));
       } catch {
-        return json(422, { error: 'The details do not fit this document. Shorten long entries or contact the sender.' });
+        return json(422, { error: 'The document cannot be rendered with these details. Please contact the sender.' });
       }
       const sha256 = sha256Hex(bytes);
       const stored = await saveFile(contract.id, 'agreement-review-' + sha256 + '.pdf', bytes, 'application/pdf');
@@ -1161,12 +1152,6 @@ async function handleSigningRequest(
     if (isSign) {
       if (!contract.document.review || body?.reviewHash !== activeHash) {
         return json(409, { error: 'Please complete your details and review the current PDF before signing.' });
-      }
-      if (!ownerApproval) {
-        const reviewDetails = contract.document.review?.details as AgreementValues | undefined;
-        if (!reviewDetails || typedName !== reviewDetails.name) {
-          return json(400, { error: 'Use the full legal name from your agreement details.' });
-        }
       }
     }
   }
@@ -1270,13 +1255,13 @@ async function handleSigningRequest(
       ownerInk && { date: berlinDate(nowDate), ink: ownerInk }, nextSigners[0].ink)
     : sourceBytes;
   if (isMarkdownDocument) {
-    // The signed PDF renders from the same Markdown source the student saw:
-    // submitted values at the field markers, ink at the signature markers,
-    // Berlin signing dates at the date markers.
+    // The signed PDF renders from the same definition the signer saw:
+    // submitted values at the element references, ink at the signature
+    // references, Berlin signing dates at the date references.
     const byOrder = [...nextSigners].sort((a, b) => a.order - b.order);
     const signatures: MarkdownSignatures = {
       signer: { name: byOrder[0].typedName || byOrder[0].name, ink: byOrder[0].ink, date: berlinDate(new Date(byOrder[0].signedAt || now)) },
-      countersigner: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) },
+      ...(byOrder[1] && { countersigner: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) } }),
     };
     prepared = Buffer.from(await renderDefinitionPdf(snapshotDefinition(contract.document!, nextSigners), contract.document!.review.details, signatures));
   }

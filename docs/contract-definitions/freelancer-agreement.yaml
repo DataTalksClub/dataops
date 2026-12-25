@@ -31,7 +31,7 @@ parties:
       zip: null
       city: null
       country: null
-    vat_id: {filled_by: signer, required: false, label: VAT ID (if any)}
+    vat_id: {filled_by: signer, label: VAT ID (if any)}
 elements:
   - id: payment_days
     type: dropdown

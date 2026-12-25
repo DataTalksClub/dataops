@@ -1,7 +1,7 @@
 /**
- * Inline rendering for Markdown-template agreements on the signing page.
+ * Inline rendering for agreements issued from a definition on the signing page.
  * Each element reference of the contract definition renders at its own
- * position in the document flow: an editable input while the student is
+ * position in the document flow: an editable input while the signer is
  * filling the document in, the submitted value afterwards, a blank rule at
  * an unsigned signature or date marker. There is deliberately no separate
  * details panel — the document is the form.
@@ -52,10 +52,9 @@ export function markdownSegmentHtml(segment, { details = {}, elements = [], edit
     // An element the sender fills is set at issue time, not by the signer:
     // it renders as plain text in every state, exactly as in the PDF.
     if (element.filledBy === 'sender' || !editable) return plain(details[id]);
-    const required = element.required === false ? '' : ' required';
     if (element.type === 'dropdown') {
       const items = element.items || [];
-      return '<select class="contract-sign__md-input" name="' + escapeHtml(id) + '"' + required + '>'
+      return '<select class="contract-sign__md-input" name="' + escapeHtml(id) + '">'
         + (items.length === 1 ? '' : '<option value="">Choose</option>')
         + items.map((item) => '<option' + (details[id] === item.value ? ' selected' : '') + ' value="'
           + escapeHtml(item.value) + '">' + escapeHtml(itemLabel(item)) + '</option>').join('')
@@ -63,7 +62,7 @@ export function markdownSegmentHtml(segment, { details = {}, elements = [], edit
     }
     const value = id === 'email' ? viewer?.email
       : (details[id] ?? (id === 'name' && viewer?.name && !viewer.name.includes('@') ? viewer.name : ''));
-    const common = ' class="contract-sign__md-input" name="' + escapeHtml(id) + '"' + required + ' maxlength="400" value="' + escapeHtml(value || '') + '"';
+    const common = ' class="contract-sign__md-input" name="' + escapeHtml(id) + '" value="' + escapeHtml(value || '') + '"';
     if (id === 'email') return '<input type="email" readonly' + common + '>';
     return '<input type="' + (element.type === 'date' ? 'date' : 'text') + '"'
       + (id === 'name' ? ' autocomplete="name"' : /address/.test(id) ? ' autocomplete="street-address"' : '') + common + '>';
@@ -104,7 +103,7 @@ export const markdownFormHtml = (bodyHtml) => '<form id="markdown-details" class
   + '<button class="dk-button dk-button--primary dk-button--lg" type="submit">Generate filled PDF</button></form>';
 
 /** Signing from the fill state: the signature block stands under the
- * document while the student is still filling it in, so a sign request
+ * document while the signer is still filling it in, so a sign request
  * first saves the document form's current values through the
  * markdown-details endpoint and only then signs against the review hash
  * they produced. The filled-PDF button stays a preview. Resolves false

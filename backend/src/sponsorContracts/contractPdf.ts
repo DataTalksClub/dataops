@@ -20,16 +20,19 @@ const SIGNATURE_WIDTH = 230;
 const RULE_WIDTH = 230;
 const SIGNATURE_BOX_HEIGHT = 42;
 const SIGNATURE_SPACE_BEFORE = 32;
+/** The fill-in line of an element nobody has completed yet. */
+const BLANK_WIDTH = 110;
 
 interface Atom {
   advance: number;
   word?: string;
   bold?: boolean;
   signature?: SigningRole;
-  rule?: boolean;
+  /** Width of a blank rule to draw. */
+  rule?: number;
 }
 
-interface Placement { page: PDFPage; x: number; y: number; signature?: SigningRole; rule?: boolean }
+interface Placement { page: PDFPage; x: number; y: number; signature?: SigningRole; rule?: number }
 
 export interface SignatureInkTransform { scale: number; width: number; height: number; minX: number; maxY: number }
 
@@ -55,6 +58,7 @@ export function signatureInkTransform(ink: Ink): SignatureInkTransform {
 function atomsForSegments(
   segments: MarkerSegment[], values: AgreementValues, signatures: MarkdownSignatures,
   fonts: { face: PDFFont; bold: PDFFont }, size: number, maxWidth: number, drawn: string[],
+  blanks: Set<string>, dateRule: number,
 ): Atom[] {
   const atoms: Atom[] = [];
   const words = (text: string, bold = false) => {
@@ -69,17 +73,21 @@ function atomsForSegments(
   };
   for (const segment of segments) {
     if ('text' in segment) words(segment.text, segment.bold);
-    else if ('element' in segment) words(values[segment.element] || '');
+    else if ('element' in segment) {
+      const value = values[segment.element] || '';
+      if (!value && blanks.has(segment.element)) atoms.push({ advance: BLANK_WIDTH, rule: BLANK_WIDTH });
+      else words(value);
+    }
     else if ('date' in segment) {
       const date = signatures[segment.date]?.date || '';
       if (date) words(date);
-      else atoms.push({ advance: RULE_WIDTH, rule: true });
+      else atoms.push({ advance: dateRule, rule: dateRule });
     } else if ('signature' in segment) atoms.push({ advance: SIGNATURE_WIDTH, signature: segment.signature });
   }
   return atoms;
 }
 
-interface Row { atoms: Atom[]; face: PDFFont; size: number; lead: number; indent: number; width: number; signatureRow: boolean; gapBefore: boolean }
+interface Row { atoms: Atom[]; face: PDFFont; size: number; lead: number; indent: number; width: number; signatureRow: boolean; centered?: boolean; gapBefore: boolean }
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
@@ -88,19 +96,21 @@ const BOTTOM = 60;
 const LEFT = 50;
 const CONTENT_WIDTH = 495;
 const COLUMN_GAP = 18;
+const ROW_GAP = 6;
 
-/** Renders the agreement from its Markdown source: submitted (or prefilled)
- * values at the field and dropdown markers, signing dates at the date
- * markers, and ink or "/s/ name" at the signature markers (a blank rule
- * while a party has not signed). A source written as rows of cells lays
- * each row's cells out side by side as a table, with the same value shown
- * wherever a field appears and no row split across pages. Throws
+/** Renders a contract definition: submitted (or prefilled) values at the
+ * element references (a blank rule where nothing is filled in yet), signing
+ * dates at the date references, and ink or "/s/ name" at the signature
+ * references (a blank rule while a party has not signed). A columns layout
+ * lays each section out as a row of side-by-side cells, with the same value
+ * shown wherever an element appears and no row split across pages. Throws
  * UnsupportedAgreementText when the serif fonts cannot render a character
  * or a row is taller than a page. */
 export async function renderDefinitionPdf(
   definition: ContractDefinition, values: AgreementValues, signatures: MarkdownSignatures = {},
 ): Promise<Uint8Array> {
-  const { title, blocks } = compileDefinition(definition);
+  const { title, blocks, elements } = compileDefinition(definition);
+  const blanks = new Set(elements.map((element) => element.id));
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const font = await pdf.embedFont(Buffer.from(liberationSerifRegular, 'base64'), { subset: true });
@@ -120,7 +130,7 @@ export async function renderDefinitionPdf(
   const buildRows = (cell: MarkdownBlock[], width: number): Row[] => {
     const rows: Row[] = [];
     const add = (segments: MarkerSegment[], face: PDFFont, size: number, indent: number, gapBefore = false) => {
-      const atoms = atomsForSegments(segments, values, signatures, { face, bold }, size, width - indent, drawn);
+      const atoms = atomsForSegments(segments, values, signatures, { face, bold }, size, width - indent, drawn, blanks, table ? BLANK_WIDTH : RULE_WIDTH);
       rows.push({ atoms, face, size, lead: leadFor(size), indent, width, signatureRow: atoms.some((atom) => atom.signature), gapBefore });
     };
     for (const block of cell) {
@@ -139,6 +149,9 @@ export async function renderDefinitionPdf(
       const width = (CONTENT_WIDTH - COLUMN_GAP * (cells.length - 1)) / cells.length;
       return { x: LEFT + index * (width + COLUMN_GAP), rows: buildRows(cell, width) };
     })]);
+  // Full-width lines above the first pair of columns are the subtitle.
+  const firstPair = layout.findIndex((cells) => cells.length > 1);
+  for (const cells of layout.slice(0, Math.max(firstPair, 0))) for (const row of cells[0].rows) row.centered = true;
   const regular = new Set(font.getCharacterSet());
   const headings = new Set(bold.getCharacterSet());
   if ([...drawn.join('')].some((char) => !regular.has(char.codePointAt(0)!) || !headings.has(char.codePointAt(0)!))) {
@@ -190,7 +203,8 @@ export async function renderDefinitionPdf(
   const placements: Placement[] = [];
   const newPage = () => { page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]); y = TOP; };
   const titleSize = Math.min(14, CONTENT_WIDTH / bold.widthOfTextAtSize(title, 1));
-  page.drawText(title, { x: LEFT, y, font: bold, size: titleSize });
+  const titleX = table ? LEFT + (CONTENT_WIDTH - bold.widthOfTextAtSize(title, titleSize)) / 2 : LEFT;
+  page.drawText(title, { x: titleX, y, font: bold, size: titleSize });
   y -= 20;
   /** Draws one cell's rows from the current y. With `paginate` a row that
    * runs past the page bottom continues on a new page; without it the
@@ -205,7 +219,8 @@ export async function renderDefinitionPdf(
         if (paginate && y - SIGNATURE_SPACE_BEFORE - row.lead < BOTTOM) newPage();
         y -= SIGNATURE_SPACE_BEFORE;
       }
-      let x = x0 + row.indent;
+      const rowWidth = row.atoms.reduce((sum, atom) => sum + atom.advance, 0);
+      let x = x0 + row.indent + (row.centered ? Math.max(0, (row.width - rowWidth) / 2) : 0);
       const maxX = x0 + row.width;
       let rowStart = true;
       const newline = () => { y -= row.lead; if (paginate && y < BOTTOM) newPage(); x = x0 + row.indent; rowStart = true; };
@@ -225,22 +240,24 @@ export async function renderDefinitionPdf(
     }
   };
   for (const cells of layout) {
-    if (cells.length === 1) { drawCell(cells[0].rows, cells[0].x, true); continue; }
+    if (cells.length === 1) { drawCell(cells[0].rows, cells[0].x, true); if (table) y -= ROW_GAP; continue; }
     const height = Math.max(...cells.map((cell) => cellHeight(cell.rows)));
     if (height > TOP - BOTTOM) throw new UnsupportedAgreementText('A row of the agreement is taller than one page.');
     if (y - height < BOTTOM) newPage();
     const top = y;
     for (const cell of cells) { y = top; drawCell(cell.rows, cell.x, false); }
     const rule = { thickness: 0.5, color: rgb(0.73, 0.73, 0.73) };
-    for (const cell of cells.slice(1)) {
+    // The signature area is one block, not a pair of language versions.
+    const signatureArea = cells.some((cell) => cell.rows.some((row) => row.signatureRow));
+    for (const cell of signatureArea ? [] : cells.slice(1)) {
       const x = cell.x - COLUMN_GAP / 2;
       page.drawLine({ start: { x, y: top + 8 }, end: { x, y: top - height + 8 }, ...rule });
     }
-    y = top - height - 3;
+    y = top - height - ROW_GAP;
   }
   for (const placement of placements) {
     if (placement.rule) {
-      placement.page.drawLine({ start: { x: placement.x, y: placement.y - 2 }, end: { x: placement.x + RULE_WIDTH, y: placement.y - 2 }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
+      placement.page.drawLine({ start: { x: placement.x, y: placement.y - 2 }, end: { x: placement.x + placement.rule, y: placement.y - 2 }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
       continue;
     }
     const signature = placement.signature ? signatures[placement.signature] : undefined;

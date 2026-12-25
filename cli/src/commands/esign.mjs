@@ -12,21 +12,21 @@ reference files): id, title, languages, layout (single or columns), prevailing
 language, parties (structured: name, legal_form, brand, address
 street/zip/city/country, email, vat_id, tax_id, each a literal, an {element:
 id} reference or an input {filled_by: sender|signer, label}), elements (id,
-type text|date|dropdown, filled_by sender|signer, label, items with their
+type text|date|dropdown|signature, filled_by sender|signer, label, items with their
 data), sections (heading and body; bodies reference {{element}}, {{parties}},
 {{date.signer}}, {{signature.signer}}), and signatures (roles in signing
 order: signer, countersigner). With layout columns a section's heading and
 body are maps by language and render as paired German-left/English-right
-rows. The system validates no shape: it renders, fills and issues what the
-definition declares.
+rows. Nothing is checked, neither the definition nor the values: the system
+renders, fills, delivers and records signatures. Preview before sending.
 
 Usage
   dataops esign issue <definition.yaml> <details.json> [--record RECORD-ID]
       Issue a one-off contract straight from a definition, no template.
-      details.json: name and email of the signer, plus a value for every
-      element the sender fills (and optionally for the ones the signer
-      fills; a dropdown value is one of its items' values). Creates a draft:
-      preview with pdf --original, then send.
+      details.json: name and email of the signer, plus values by element id
+      (a dropdown value is one of its items' values). What is left out
+      stays a blank line. Creates a draft: preview with pdf --original,
+      then send.
   dataops esign template-create <template-id> <definition.yaml>
       Save a definition as a reusable template, for projects that issue many
       identical contracts (a student cohort). Not a required step. An existing
@@ -44,13 +44,12 @@ Usage
       Create a blank draft. The template is reusable and keeps its countersigner.
   dataops esign fill <draft-id> <details.json>
       Fill or replace the draft values: name and email always, then the
-      elements by their ids (the ones the sender fills must be given; the
-      signer completes the others on the signing page). Use pdf --original
+      elements by their ids (the signer completes theirs on the signing page). Use pdf --original
       to preview before sending.
   dataops esign send <draft-id> --send | --link
       Snapshot the definition with the prefill and start signing. --send
-      emails the student first and emails the countersigner their link after
-      the student signs. --link starts a link-only request and sends no email.
+      emails the signer first and emails the countersigner their link after
+      they sign. --link starts a link-only request and sends no email.
   dataops esign status <id>
       Status, signer progress, signed PDF hash, attachment and audit trail.
   dataops esign resend <id> --send [--expires-days N]
@@ -317,7 +316,7 @@ export async function send(args, io) {
     if (result.contract.linkOnly) {
       for (const [role, url] of Object.entries(result.signingUrls || {})) io.print("Signing link (" + role + "): " + url);
     } else if (first?.emailDeliveryState === "sent") {
-      io.print("DataOps emails the countersigner their signing link after the student signs.");
+      io.print("DataOps emails the countersigner their signing link after the signer signs.");
     }
   }
   return result;

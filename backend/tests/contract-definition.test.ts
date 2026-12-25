@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   compileDefinition, definitionElements, issueValues, parseDefinition, proofValues, signerDetails,
   type AgreementValues, type ContractDefinition,
@@ -60,47 +60,57 @@ describe('contract definition (YAML)', () => {
     const robin = Object.fromEntries(definitionElements(ROBIN).map((element) => [element.id, element]));
     // Inputs declared inside the parties: address and tax number are the signer's.
     assert.equal(robin['signer.address'].filledBy, 'signer');
-    assert.equal(robin['signer.tax_id'].required, false);
+    assert.equal(robin['signer.tax_id'].filledBy, 'signer');
   });
 
   it('works with no options, no tuition and no fixed field set', () => {
     const bare = define('title: Bare\nparties:\n  countersigner: {name: A B, email: a@example.test}\nsections:\n  - body: Hello.');
     assert.deepEqual(issueValues({ name: 'Jo', email: 'jo@example.test' }, bare), { name: 'Jo', email: 'jo@example.test' });
-    assert.equal(issueValues({ name: 'Jo', email: 'a@example.test' }, bare), undefined, 'the countersigner cannot be the signer');
-    assert.equal(issueValues({ name: 'Jo', email: 'not-an-email' }, bare), undefined);
   });
 
-  it('validates issue input: sender elements required, dropdown values from their items', () => {
+  it('checks no value at issue time: what is given is taken, what is missing stays blank', () => {
     const input = { name: 'Jamie Example', email: 'Jamie@Example.test', deadline: '2027-01-05' };
-    const values = issueValues(input, STUDENT);
-    assert.deepEqual(values, {
-      name: 'Jamie Example', email: 'jamie@example.test', address: '', deadline: '2027-01-05', company: '', option: '', 
+    assert.deepEqual(issueValues(input, STUDENT), {
+      name: 'Jamie Example', email: 'jamie@example.test', address: '', deadline: '2027-01-05', company: '', option: '',
     });
-    assert.deepEqual(issueValues({ ...input, option: 'Option 2' }, STUDENT)?.['option.tuition'], 'US$799');
-    assert.equal(issueValues({ ...input, option: 'Option 9' }, STUDENT), undefined);
-    assert.equal(issueValues({ ...input, deadline: undefined }, STUDENT), undefined, 'the sender must give the deadline');
-    assert.equal(issueValues({ ...input, deadline: '2027-02-31' }, STUDENT), undefined);
-    assert.equal(issueValues({ ...input, email: 'alexey@datatalks.club' }, STUDENT), undefined);
+    assert.equal(issueValues({ ...input, option: 'Option 2' }, STUDENT)['option.tuition'], 'US$799', 'item data follows the choice');
+    assert.equal(issueValues({ ...input, option: 'Option 9' }, STUDENT).option, 'Option 9');
+    assert.equal(issueValues({ ...input, deadline: 'after the kickoff' }, STUDENT).deadline, 'after the kickoff');
+    assert.equal(issueValues({ ...input, email: 'alexey@datatalks.club' }, STUDENT).email, 'alexey@datatalks.club');
+    assert.deepEqual(issueValues({}, STUDENT), { name: '', email: '', address: '', deadline: '', company: '', option: '' });
   });
 
-  it('takes the signer submission: signer elements required, the deadline stays the sender value', () => {
-    const prefilled = issueValues({ name: 'Jamie Example', email: 'jamie@example.test', deadline: '2027-01-05' }, STUDENT)!;
-    const submitted = { name: 'Jamie Example', address: '1 Sample Street', company: 'none', option: 'Option 1', deadline: '2030-01-01' };
-    const details = signerDetails(submitted, STUDENT, 'jamie@example.test', prefilled)!;
+  it('checks no value of the signer either; a sender-filled element keeps the sender value', () => {
+    const prefilled = issueValues({ name: 'Jamie Example', email: 'jamie@example.test', deadline: '2027-01-05' }, STUDENT);
+    const submitted = { name: 'Jamie Example', address: '', company: 'none', option: 'Option 1', deadline: '2030-01-01' };
+    const details = signerDetails(submitted, STUDENT, 'jamie@example.test', prefilled);
     assert.equal(details.deadline, '2027-01-05', 'a submitted deadline never wins');
     assert.equal(details['option.tuition'], 'US$1,599', 'tuition follows the chosen item');
-    assert.equal(signerDetails({ ...submitted, address: '' }, STUDENT, 'jamie@example.test', prefilled), undefined);
-    assert.equal(signerDetails({ ...submitted, option: 'Option 9' }, STUDENT, 'jamie@example.test', prefilled), undefined);
-    assert.equal(signerDetails(submitted, STUDENT, 'jamie@example.test', undefined), undefined, 'nothing to lock the deadline to');
+    assert.equal(details.address, '');
+    assert.equal(signerDetails(undefined, STUDENT, 'jamie@example.test', prefilled).email, 'jamie@example.test');
   });
 
-  it('lets the signer complete a free-text tax number, optional where the definition says so', () => {
-    const prefilled = issueValues({ name: 'Robin Weiss', email: 'mail@robin-weiss.de' }, ROBIN)!;
+  it('takes any element id, and places a signature element where it is referenced', async () => {
+    const def = define([
+      'title: T', 'elements:', '  - {id: tax-number, type: text, filled_by: sender}',
+      '  - {id: mein_kürzel, type: signature, filled_by: signer}', '  - {id: approval, type: signature, filled_by: sender}',
+      'sections:', '  - body: |-', '      Tax: {{tax-number}}', '      Initials: {{mein_kürzel}}', '      Approved: {{approval}}',
+    ].join('\n'));
+    const segments = compileDefinition(def).blocks.flatMap((block: any) => block.segments || []);
+    assert.deepEqual(segments.filter((segment: any) => !('text' in segment)), [{ element: 'tax-number' }, { signature: 'signer' }, { signature: 'countersigner' }]);
+    const text = await textOf(await renderDefinitionPdf(def, issueValues({ 'tax-number': '12/345' }, def), {
+      signer: { name: 'Jo Signer' }, countersigner: { name: 'Al Sender' },
+    }));
+    assert.match(text, /12\/345/);
+    assert.match(text, /\/s\/ Jo Signer/);
+    assert.match(text, /\/s\/ Al Sender/);
+  });
+
+  it('lets the signer complete a free-text tax number', () => {
+    const prefilled = issueValues({ name: 'Robin Weiss', email: 'mail@robin-weiss.de' }, ROBIN);
     assert.deepEqual(prefilled, { name: 'Robin Weiss', email: 'mail@robin-weiss.de', 'signer.address': '', 'signer.tax_id': '' });
     const given = { name: 'Robin Weiss', 'signer.address': 'Musterweg 1, Berlin', 'signer.tax_id': '12/345/67890' };
-    assert.equal(signerDetails(given, ROBIN, 'mail@robin-weiss.de', prefilled)?.['signer.tax_id'], '12/345/67890');
-    assert.equal(signerDetails({ ...given, 'signer.tax_id': '' }, ROBIN, 'mail@robin-weiss.de', prefilled)?.['signer.tax_id'], '');
-    assert.equal(signerDetails({ ...given, 'signer.address': '' }, ROBIN, 'mail@robin-weiss.de', prefilled), undefined);
+    assert.equal(signerDetails(given, ROBIN, 'mail@robin-weiss.de', prefilled)['signer.tax_id'], '12/345/67890');
   });
 
   it('renders parties from their structure with language-specific labels', async () => {
@@ -118,12 +128,12 @@ describe('contract definition (YAML)', () => {
   });
 
   it('renders sub-blocks and dropdown references (the freelancer reference case)', async () => {
-    const values = { ...proofValues(FREELANCER), payment_days: '30 days', 'signer.address.street': 'Weg 1', 'signer.address.city': 'Wien', name: 'Vee Example' };
+    const values = { ...proofValues(FREELANCER), payment_days: '30 days', 'signer.address.street': 'Weg 1', 'signer.address.zip': '1010', 'signer.address.city': 'Wien', 'signer.address.country': 'Austria', name: 'Vee Example' };
     const text = await textOf(await renderDefinitionPdf(FREELANCER, values));
     assert.match(text, /within 30 days of receipt/);
     assert.match(text, /Programme A/);
     assert.match(text, /Review submitted homework/);
-    assert.match(text, /Weg 1, Wien/);
+    assert.match(text, /Weg 1, 1010 Wien, Austria/);
   });
 
   it('converts a pre-YAML student template and renders it like the YAML conversion', async () => {
@@ -224,6 +234,23 @@ describe('contract definition (YAML)', () => {
     assert.match(text, /EUR 75 per clock hour/);
     assert.match(text, /56,25 EUR/);
     assert.match(text, /56\.25/);
+  });
+
+  it('draws a blank line for every element nobody has filled yet', async () => {
+    const rules = async (def: ContractDefinition, values: AgreementValues) => {
+      const pdf = await getDocument({ data: new Uint8Array(await renderDefinitionPdf(def, values)), useSystemFonts: true }).promise;
+      let strokes = 0;
+      for (let index = 1; index <= pdf.numPages; index += 1) {
+        const { fnArray } = await (await pdf.getPage(index)).getOperatorList();
+        strokes += fnArray.filter((fn: number) => fn === OPS.constructPath).length;
+      }
+      await pdf.destroy();
+      return strokes;
+    };
+    const blank = { name: 'Robin', email: 'r@example.test' };
+    const filled = { ...blank, 'signer.address': 'Musterweg 1', 'signer.tax_id': '12/345' };
+    // Address and tax number, once per language column.
+    assert.equal(await rules(ROBIN, blank) - await rules(ROBIN, filled), 4);
   });
 
   it('never splits a paired row across pages', async () => {

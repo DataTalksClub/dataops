@@ -30,7 +30,6 @@ parties:
       label: {de: Anschrift, en: Address}
     tax_id:
       filled_by: signer
-      required: false
       label: {de: Steuernummer bzw. USt-IdNr. (falls vorhanden), en: Tax number or VAT ID (if any)}
 sections:
   - body: DataTalks.Club Academy, AI Engineering Bootcamp

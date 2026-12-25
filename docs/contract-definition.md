@@ -1,8 +1,9 @@
 # Contract definition format (YAML)
 
 A contract is one YAML document. The system renders, fills and issues exactly
-what it declares: no required field set, no required options, no whitelist of
-fields. The only rejection is text that is not a YAML mapping. Reference files:
+what it declares. Nothing is checked, neither the definition nor the values filled
+into it: only text that is not a YAML mapping cannot be read as a contract.
+Preview (`template-preview`, `pdf --original`) before sending. Reference files:
 `docs/contract-definitions/honorarvertrag-vertretungsdozent.yaml` (bilingual
 columns), `freelancer-agreement.yaml` (single language, structured parties,
 sub-blocks, dropdown) and `product-shipping-student-v4.yaml` (the student
@@ -27,10 +28,10 @@ parties:                    # structured; rendered by {{parties}}
   signer:
     name: {element: name}
     address: {filled_by: signer, label: {de: Anschrift, en: Address}}
-    tax_id: {filled_by: signer, required: false}
+    tax_id: {filled_by: signer}
 elements:
   - id: option
-    type: dropdown          # text | date | dropdown
+    type: dropdown          # text | date | dropdown | signature
     filled_by: signer       # sender (at issue time) or signer (on the signing page)
     label: Option
     items:
@@ -53,8 +54,12 @@ signatures: [countersigner, signer]   # roles, in order; date and signature area
   (`signer.tax_id`). The values of a contract are keyed by element id.
 - **filled_by.** `sender` elements are set at issue time and the signer cannot
   change them (the student payment deadline). `signer` elements are completed on
-  the signing page, may be prefilled by the sender, and are required unless
-  `required: false`. All values are bound into the final PDF hash.
+  the signing page and may be prefilled by the sender. An element nobody has
+  filled renders as a blank line. All values are bound into the final PDF hash.
+- **Signature elements.** An element of type `signature` is a signature area
+  placed by its `{{id}}`: the signer's when `filled_by: signer`, the
+  countersigner's when `filled_by: sender`. The `signatures` list generates the
+  usual signature area without declaring any.
 - **References.** `{{id}}` an element, `{{id.key}}` the data of the selected
   dropdown item, `{{date.signer}}` / `{{signature.countersigner}}` the signing
   date and signature of a role, `{{parties}}` (alone on a line) the rendered

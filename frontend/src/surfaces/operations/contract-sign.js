@@ -617,8 +617,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '</div></details>';
   };
 
-  /** Markdown-template documents carry their fields inside the agreement text
-   * (see contract-sign-markdown.js): editable inputs while the student fills
+  /** Documents issued from a definition carry their fields inside the agreement text
+   * (see contract-sign-markdown.js): editable inputs while the signer fills
    * the document in, the submitted values afterwards — no separate panel. */
   const markdownEditable = () => Boolean(markdown && viewer && pendingRole === viewer.role
     && contract.status !== 'signed' && contract.status !== 'declined'
