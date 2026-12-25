@@ -277,3 +277,14 @@ body[data-view="create"] .editor-view {
 .record-skeleton__state { width: min(var(--dk-size-menu), 45%); }
 .record-skeleton__next { height: calc(var(--dk-space-8) * 2); margin-block: var(--dk-space-3); border-radius: var(--dk-radius-md); }
 .record-skeleton__short { width: 60%; }
+
+/* A row that opens one record: the opener's hit area is the whole row, and
+   the row's other controls stay above it. Table rows use openFromRow
+   (core/record.js) instead. */
+.row-open { position: relative; }
+.row-open__target::after { content: ""; position: absolute; inset: 0; }
+.row-open :is(a, button):not(.row-open__target) { position: relative; z-index: 1; }
+.row-click { cursor: pointer; }
+@media (hover: hover) {
+.row-click:hover { background: var(--dk-bg-hover); }
+}

@@ -117,9 +117,9 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", own
     .map((plan) => {
       const goals = Array.isArray(plan.goals) ? plan.goals : [];
       const work = workCountsLabel(plan.work);
-      return html`<li class="mkt-plan-row">
+      return html`<li class="mkt-plan-row row-open">
         <div class="mkt-plan-row__head">
-          <a class="mkt-link mkt-plan-row__title" href="/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a>
+          <a class="mkt-link mkt-plan-row__title row-open__target" href="/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a>
           ${plan.status === "paused" ? statusBadge("paused", "plan") : ""}
         </div>
         <p class="mkt-plan-row__meta">
@@ -173,8 +173,8 @@ function goalsMarkup(plan, goals, goalSeriesMap, today) {
       const progress = measured || g.target
         ? html`<span class="mkt-num mkt-goal-row__progress">${escapeHtml(formatNumber(g.value, unit))} → ${escapeHtml(target)}</span>`
         : html`<span class="mkt-muted mkt-goal-row__progress">No target yet</span>`;
-      return html`<li class="mkt-work-row mkt-goal-row">
-        <a class="mkt-link mkt-work-row__title" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
+      return html`<li class="mkt-work-row mkt-goal-row row-open">
+        <a class="mkt-link mkt-work-row__title row-open__target" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
         ${progress}
         ${series.length ? html`<span class="mkt-goal-row__spark">${sparklineSvg(series, g)}</span>` : ""}
         ${statusBadge(g.status || "no-data", "goal")}
@@ -196,9 +196,9 @@ function campaignsMarkup(campaigns, today) {
       const posts = postCount(o.counts);
       const drafts = (o.counts?.draft || 0) + (o.counts?.["changes-requested"] || 0);
       const href = `/content?campaign=${encodeURIComponent(o.key)}`;
-      return html`<li class="mkt-work-row">
+      return html`<li class="mkt-work-row row-open">
         <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(o.date, today) || "No date")}</span>
-        <a class="mkt-link mkt-work-row__title" href="${escapeHtml(href)}" data-mkt-nav>${escapeHtml(o.title || o.key)}</a>
+        <a class="mkt-link mkt-work-row__title row-open__target" href="${escapeHtml(href)}" data-mkt-nav>${escapeHtml(o.title || o.key)}</a>
         <span class="mkt-muted">${escapeHtml(posts ? [plural(posts, "post"), drafts ? plural(drafts, "draft") : ""].filter(Boolean).join(" · ") : "No posts yet")}</span>
       </li>`;
     })
@@ -211,9 +211,9 @@ function campaignsMarkup(campaigns, today) {
 // frame's own navigation would leave for the board or the queue.
 function cardsMarkup(cards, today) {
   const rows = cards
-    .map((card) => html`<li class="mkt-work-row">
+    .map((card) => html`<li class="mkt-work-row row-open">
       <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(card.anchorDate, today) || "No date")}</span>
-      <a class="mkt-link mkt-work-row__title" href="/cards?cardId=${encodeURIComponent(card.id)}">${escapeHtml(card.title || "Untitled Card")}</a>
+      <a class="mkt-link mkt-work-row__title row-open__target" href="/cards?cardId=${encodeURIComponent(card.id)}">${escapeHtml(card.title || "Untitled Card")}</a>
       <span class="mkt-muted">${escapeHtml(card.stage || "No open task")}</span>
     </li>`)
     .join("");
@@ -226,8 +226,8 @@ function taskRow(task, ownerNames, today) {
   const done = !OPEN.has(task.status);
   const overdue = !done && task.date && task.date < today;
   const when = done ? CLOSED_TASK[task.status] || "Closed" : `${overdue ? "Overdue since" : "Due"} ${shortDate(task.date, today) || "no date"}`;
-  return html`<li class="mkt-work-row${done ? " is-done" : ""}">
-    <a class="mkt-link mkt-work-row__title" href="/tasks?taskId=${encodeURIComponent(task.id)}">${escapeHtml(task.description || "Untitled Task")}</a>
+  return html`<li class="mkt-work-row row-open${done ? " is-done" : ""}">
+    <a class="mkt-link mkt-work-row__title row-open__target" href="/tasks?taskId=${encodeURIComponent(task.id)}">${escapeHtml(task.description || "Untitled Task")}</a>
     <span class="mkt-muted">${task.assigneeId ? ownerNameMarkup(task.assigneeId, ownerNames) : "Unassigned"}</span>
     <span class="mkt-nowrap ${overdue ? "mkt-overdue" : "mkt-muted"}">${escapeHtml(when)}</span>
   </li>`;
@@ -359,8 +359,8 @@ export function planDetailMarkup(
       attributes: 'data-mkt-disclosure="sources"',
       bodyHtml: sources.length
         ? html`<ul class="mkt-work-list">${sources
-            .map((s) => html`<li class="mkt-work-row">
-              <a class="mkt-link mkt-work-row__title" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.name || "Source")}</a>
+            .map((s) => html`<li class="mkt-work-row row-open">
+              <a class="mkt-link mkt-work-row__title row-open__target" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.name || "Source")}</a>
             </li>`)
             .join("")}</ul>`
         : hint(html`No sources yet. Link the research behind this plan with <code>${update} --source NAME=URL</code>.`),

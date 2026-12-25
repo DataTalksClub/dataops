@@ -115,10 +115,10 @@ export function createSponsorNewsletters(context) {
     const link = item.url
       ? html`<a href="${escapeHtml(item.url)}">${escapeHtml(item.url)}</a>`
       : "";
-    return html`<article class="crm-lead-row crm-newsletter-row">
+    return html`<article class="crm-lead-row crm-newsletter-row row-open">
       <div class="crm-lead-body">
         <div class="crm-lead-header">
-          <a class="crm-lead-name crm-newsletter-link" href="${escapeHtml(href)}" data-open-newsletter="${escapeHtml(item.id)}"
+          <a class="crm-lead-name crm-newsletter-link row-open__target" href="${escapeHtml(href)}" data-open-newsletter="${escapeHtml(item.id)}"
             >${escapeHtml(item.name || "Untitled")}</a
           >
           <span class="status-label" data-health="${escapeHtml(item.health || "")}"

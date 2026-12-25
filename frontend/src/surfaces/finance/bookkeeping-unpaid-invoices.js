@@ -96,7 +96,7 @@ export function openInvoiceRows({ drafts = [], reviewOf = () => null, monthViews
 
 function rowMarkup(row, e) {
   const detail = [row.reason, row.evidence ? `Evidence: ${row.evidence}` : ""].filter(Boolean).join("\n");
-  return html`<li class="bk-unpaid__row" data-unpaid-invoice="${e(row.id)}">
+  return html`<li class="bk-unpaid__row row-click" data-unpaid-invoice="${e(row.id)}">
       <time class="bk-unpaid__date" datetime="${e(row.date)}">${e(ledgerDate(row.date))}</time>
       <a class="bk-who bk-unpaid__who" href="${e(invoicePath(row.id))}" data-open-invoice-review="${e(row.id)}"
         ><span class="bk-who__name">${e(row.counterparty)}</span

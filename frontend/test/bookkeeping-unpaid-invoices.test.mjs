@@ -95,7 +95,7 @@ test("the section is one closed disclosure with the count; each row opens its in
   const markup = openInvoicesMarkup(open("2044-07", "2044-07"), { e: escapeHtml });
   assert.match(markup, /^<details class="dk-disclosure bk-unpaid" data-unpaid-invoices>/);
   assert.match(markup, /<span class="dk-disclosure__title">Invoices not paid yet<\/span><span class="dk-disclosure__meta">2 invoices<\/span>/);
-  assert.equal((markup.match(/<li class="bk-unpaid__row"/g) || []).length, 2);
+  assert.equal((markup.match(/<li class="bk-unpaid__row row-click"/g) || []).length, 2);
   assert.match(markup, /href="\/bookkeeping\/invoices\/unpaid" data-open-invoice-review="unpaid"/);
   assert.match(markup, /<span class="bk-unpaid__amount bk-amount--negative">−€8\.00<\/span>\s*<span class="bk-unpaid__state">Not paid in March 2044<\/span>/);
   assert.match(markup, /<span class="bk-unpaid__reason" title="Invented reason\nEvidence: Invented statement check">Invented reason<\/span>/);

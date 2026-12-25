@@ -371,7 +371,7 @@ test("company rows show identity, relationship, primary person, last touch and o
   assert.match(markup, /ada@acme\.example/);
   assert.match(markup, /2026-10-09/);
   assert.match(markup, /2 open deals/);
-  assert.match(markup, /<a href="\/sponsors\/companies\/org-1" data-open-company="org-1">Acme<\/a>/);
+  assert.match(markup, /<a class="row-open__target" href="\/sponsors\/companies\/org-1" data-open-company="org-1">Acme<\/a>/);
   assert.doesNotMatch(markup, /<button/);
   assert.doesNotMatch(markup, /data-href/);
   for (const leak of ["mail", "notes", "finance", "invoice"]) {
@@ -409,7 +409,7 @@ test("person rows never invent a company and surface role plus preferred email",
   assert.doesNotMatch(unlinked, /No role recorded|No email/);
   const quoted = renderPersonRow({ id: "p-3", name: "'Nick Solis'", emails: [], active: true }, rows);
   assert.match(quoted, />Nick Solis<\/a>/);
-  assert.match(unlinked, /<a href="\/sponsors\/people\/p-2" data-open-person="p-2">Bo<\/a>/);
+  assert.match(unlinked, /<a class="row-open__target" href="\/sponsors\/people\/p-2" data-open-person="p-2">Bo<\/a>/);
   assert.doesNotMatch(unlinked, /<button/);
 });
 

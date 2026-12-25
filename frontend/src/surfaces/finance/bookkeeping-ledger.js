@@ -293,10 +293,11 @@ export function ledgerClickAction(target) {
   const opener = target.closest("[data-open-tx]");
   if (opener?.dataset.openTx) return { action: "record", href: transactionPath(opener.dataset.openTx) };
   if (target.closest("select, button, input, a[data-deal-link]")) return null;
-  // Anywhere else on a row opens what the row's link opens. An invoice listed
-  // under the table (not paid yet) is a link to its page as well.
-  const row = target.closest("tr");
-  const link = target.closest("a[data-record-link], a[data-open-invoice-review]") || row?.querySelector?.("a[data-record-link]");
+  // Anywhere else on a row opens what the row's link opens, for a table row
+  // and for an invoice listed under the table (not paid yet).
+  const row = target.closest("tr") || target.closest("li[data-unpaid-invoice]");
+  const rowLink = "a[data-record-link], a[data-open-invoice-review]";
+  const link = target.closest(rowLink) || row?.querySelector?.(rowLink);
   if (link) return { action: "record", href: link.getAttribute("href") };
   if (row?.dataset?.tx) return { action: "record", href: transactionPath(row.dataset.tx) };
   return null;

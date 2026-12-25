@@ -216,9 +216,9 @@ export function renderCompanyRow(item, { escapeHtml, humanDate, recordPath }) {
   const primary = item.primaryPerson;
   const openDeals = Number(item.openDealCount || 0);
   const href = recordPath ? recordPath("company", item.id) : `/sponsors/companies/${encodeURIComponent(item.id)}`;
-  return html`<article class="crm-directory-row crm-dir-row" data-dir-company="${escapeHtml(item.id)}">
+  return html`<article class="crm-directory-row crm-dir-row row-open" data-dir-company="${escapeHtml(item.id)}">
     <div class="crm-dir-identity">
-      <strong><a href="${escapeHtml(href)}" data-open-company="${escapeHtml(item.id)}">${escapeHtml(item.displayName || "Unnamed company")}</a></strong>
+      <strong><a class="row-open__target" href="${escapeHtml(href)}" data-open-company="${escapeHtml(item.id)}">${escapeHtml(item.displayName || "Unnamed company")}</a></strong>
       ${item.domain ? html`<span class="crm-dir-domain">${escapeHtml(item.domain)}</span>` : ""}
       <p>${escapeHtml(relationshipLabel(item.relationship))}${item.active === false ? " · Archived" : ""}</p>
     </div>
@@ -239,9 +239,9 @@ export function renderCompanyRow(item, { escapeHtml, humanDate, recordPath }) {
 export function renderPersonRow(item, { escapeHtml, humanDate, recordPath }) {
   const email = Array.isArray(item.emails) && item.emails.length ? item.emails[0] : "";
   const href = recordPath ? recordPath("person", item.id) : `/sponsors/people/${encodeURIComponent(item.id)}`;
-  return html`<article class="crm-directory-row crm-dir-row" data-dir-person="${escapeHtml(item.id)}">
+  return html`<article class="crm-directory-row crm-dir-row row-open" data-dir-person="${escapeHtml(item.id)}">
     <div class="crm-dir-identity">
-      <strong><a href="${escapeHtml(href)}" data-open-person="${escapeHtml(item.id)}">${escapeHtml(displayName(item.name) || "Unnamed person")}</a></strong>
+      <strong><a class="row-open__target" href="${escapeHtml(href)}" data-open-person="${escapeHtml(item.id)}">${escapeHtml(displayName(item.name) || "Unnamed person")}</a></strong>
       ${item.primary ? html`<span class="crm-dir-badge">Primary</span>` : ""}
       <p>${item.companyName ? escapeHtml(item.companyName) : "Unlinked"}${item.active === false ? " · Archived" : ""}</p>
     </div>

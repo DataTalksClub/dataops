@@ -3,6 +3,7 @@ import {
   DOC_TYPES, LIFECYCLES, docTypeLabel, formatBytes, formatDay, libraryRecordPath, lifecycleLabel, libraryTitle, orderedSigners, signerName,
   signerProgress, signingRecordPath, signingStateBadge, signingTitle,
 } from "./documents-record.js";
+import { openFromRow } from "../core/record.js";
 import { createPageHeader } from "./operations-overview.js";
 
 function el(documentRef, tag, className, text = "") {
@@ -334,7 +335,8 @@ export function createDocumentsSurface(context) {
       table.append(head);
       const bodyEl = el(documentRef, "tbody");
       for (const item of groups.get(dossier)) {
-        const row = el(documentRef, "tr");
+        const row = el(documentRef, "tr", "row-click");
+        row.addEventListener("click", (event) => openFromRow(event, "[data-record-link]"));
         row.append(el(documentRef, "td", "", formatDay(item.createdAt)));
         const nameCell = el(documentRef, "td");
         nameCell.append(recordLink("document", item.id, libraryTitle(item), libraryRecordPath(item.id)));
@@ -566,7 +568,8 @@ export function createDocumentsSurface(context) {
     const bodyEl = el(documentRef, "tbody");
     const ordered = [...contracts].sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
     for (const contract of ordered) {
-      const row = el(documentRef, "tr");
+      const row = el(documentRef, "tr", "row-click");
+      row.addEventListener("click", (event) => openFromRow(event, "[data-record-link]"));
       const titleCell = el(documentRef, "td");
       titleCell.append(recordLink("request", contract.id, signingTitle(contract), signingRecordPath(contract.id)));
       row.append(titleCell);

@@ -25,7 +25,7 @@ export function moneyMarkup(ledger, escapeHtml) {
   const followUpRow = (row) => {
     const next = followUpSummary(row.followUp);
     const amount = row.outstanding || row.amountDue;
-    return html`<li class="money-follow-up-row" data-money-tone="${escapeHtml(next.tone)}">
+    return html`<li class="money-follow-up-row row-open" data-money-tone="${escapeHtml(next.tone)}">
       <div class="money-follow-up-row__main">
         <span><strong>${escapeHtml(next.title)}</strong> · ${escapeHtml(dealName(row))}</span>
         ${next.detail ? html`<span class="dk-muted">${escapeHtml(next.detail)}</span>` : ""}
@@ -36,7 +36,7 @@ export function moneyMarkup(ledger, escapeHtml) {
         : ""}
       <button
         type="button"
-        class="dk-button dk-button--secondary dk-button--sm"
+        class="dk-button dk-button--secondary dk-button--sm row-open__target"
         data-money-open-deal="${escapeHtml(row.dealId)}"
       >
         Open deal

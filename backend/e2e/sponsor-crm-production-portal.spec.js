@@ -557,7 +557,8 @@ test.describe("production sponsor CRM portal", () => {
     // Finance evidence loads on its tab, so the helper leaves the record there.
     const reopenDeal = async () => {
       await page.locator("[data-record-back]").click();
-      await page.locator('[data-crm-bookings] [data-open-deal]').first().click();
+      // Any cell of the row opens the deal, not only the company name.
+      await page.locator('[data-crm-bookings] tbody tr').first().locator('td').last().click();
       await page.locator('[data-record-tab="finance"]').click();
     };
     // A deal opened from a Pipeline row is that deal's page, not its

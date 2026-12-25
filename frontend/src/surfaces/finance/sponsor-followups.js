@@ -1,4 +1,5 @@
 import { escapeHtml as escape } from "../../core/html.js";
+import { openFromRow } from "../../core/record.js";
 import { html } from "./shared.js";
 
 // Display only: stored notes keep their machine prefix; the page shows the
@@ -44,13 +45,12 @@ export function followupsTablesMarkup({ items = [], records = [] } = {}) {
       : record.isDue
         ? "status-label status-label--due"
         : "";
-    return html`<tr>
+    return html`<tr class="row-click">
       <td data-label="Due"><span class="${dueClass}">${escape(followupDate(record.follow_up_at))}</span></td>
       <td data-label="Status"><span class="status-label">${escape(record.follow_up_status || "open")}</span></td>
       <td data-label="Kind"><span class="status-label">${escape(record.kind)}</span></td>
-      <td data-label="Record"><a href="${escape(subjectHref)}" data-open-${record.kind === "company" ? "company" : "person"}="${escape(record.id)}">${escape(record.name)}</a></td>
+      <td data-label="Record"><a href="${escape(subjectHref)}" data-row-open data-open-${record.kind === "company" ? "company" : "person"}="${escape(record.id)}">${escape(record.name)}</a></td>
       <td data-label="Note">${escape(followupNoteText(record.follow_up_note))}</td>
-      <td data-label="Action"><a href="${escape(subjectHref)}" class="button button--secondary button--sm">Open record</a></td>
     </tr>`;
   }).join("");
   if (!taskRows && !recordRows) return '<p class="crm-empty">No open follow-ups.</p>';
@@ -63,7 +63,6 @@ export function followupsTablesMarkup({ items = [], records = [] } = {}) {
           <th>Kind</th>
           <th>Record</th>
           <th>Note</th>
-          <th>Action</th>
         </tr>
       </thead>
       <tbody>
@@ -109,6 +108,8 @@ export function createFollowupsController({ surface, api }) {
   surface.querySelector("[data-crm-followups-filter]")?.addEventListener("change", (e) => {
     loadFollowups(e.target.value);
   });
+
+  surface.querySelector("[data-crm-followups-content]")?.addEventListener("click", (event) => openFromRow(event, "[data-row-open]"));
 
   return {
     loadFollowups,

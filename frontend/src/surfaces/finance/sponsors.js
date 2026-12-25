@@ -10,6 +10,7 @@ import { createSponsorMoney } from "./sponsor-money.js";
 import { createSponsorCompanyDetail } from "./sponsor-company-detail.js";
 import { sponsorSurfaceMarkup } from "./sponsor-layout.js";
 import { createSponsorPipelineView } from "./sponsor-pipeline.js";
+import { openFromRow } from "../../core/record.js";
 import { sponsorRecordPath, sponsorsPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
 import { createSponsorDirectoryPages } from "./sponsor-directory-pages.js";
@@ -623,7 +624,9 @@ export function createSponsorCrmSurface(context) {
       }
       if (companyId) {
         directoryPages.openRecord("company", companyId);
+        return;
       }
+      openFromRow(event, "[data-open-deal]");
     };
     surface.querySelector("[data-crm-bookings]").onclick = openFromList;
     for (const dialog of surface.querySelectorAll("dialog")) {

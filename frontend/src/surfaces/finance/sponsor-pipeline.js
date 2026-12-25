@@ -35,7 +35,7 @@ function row(item, { escapeHtml: e, humanSponsorDate: date, ownerName }) {
   const when = review ? `Inbound ${date(item.inboundAt)}` : task?.date ? date(task.date) : '';
   const deferred = review && task?.deferred ? `Deferred task: ${task.description}` : '';
   const amount = item.amountEur != null ? new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(item.amountEur) : '-';
-  return html`<tr>
+  return html`<tr class="row-click">
     <td><button class="crm-row-link" data-open-deal="${e(item.id)}">${e(item.organizationName)}</button>
       ${item.title ? html`<small>${e(item.title)}</small>` : ''}
       ${contact ? html`<small>${e([contact.name, contact.email].filter(Boolean).join(' · '))}</small>`

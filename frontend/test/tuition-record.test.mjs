@@ -97,8 +97,8 @@ test("Tasks, the signed agreement and the original records are named, and the or
   assert.deepEqual(titles, ["Details", "Notes", "Tasks", "Signed agreement"]);
   assert.match(markup, /Tasks<\/h2><span class="dk-record__section-meta">1 open<\/span>/);
   assert.ok(markup.indexOf("Send the instalment invoice") < markup.indexOf("Confirm the payment"));
-  assert.match(markup, /<a href="\/tasks\?taskId=t-1">Send the instalment invoice<\/a>\s*<span class="tuition-record__row-meta">To do <span class="dk-mono">20 Dec 2026<\/span>/);
-  assert.match(markup, /<a href="\/api\/contracts\/c-1\/pdf" target="_blank" rel="noopener">Student Agreement<\/a>\s*<span class="tuition-record__row-meta">Signed 3 Nov 2026 by Example Academy, Mira Okafor/);
+  assert.match(markup, /<a class="row-open__target" href="\/tasks\?taskId=t-1">Send the instalment invoice<\/a>\s*<span class="tuition-record__row-meta">To do <span class="dk-mono">20 Dec 2026<\/span>/);
+  assert.match(markup, /<a class="row-open__target" href="\/api\/contracts\/c-1\/pdf" target="_blank" rel="noopener">Student Agreement<\/a>\s*<span class="tuition-record__row-meta">Signed 3 Nov 2026 by Example Academy, Mira Okafor/);
   assert.match(markup, /<details class="dk-disclosure" data-tuition-originals>[\s\S]*Original records<\/span><span class="dk-disclosure__meta">2 kept from the earlier billing records/);
   assert.match(markup, /<dt>Original agreement<\/dt><dd>Bootcamp seat · 1200 EUR · 27 Dec 2026<\/dd><dt>Billing contact<\/dt><dd>Kept with this agreement<\/dd>/);
   // No file name, storage key, checksum or source kind is shown.

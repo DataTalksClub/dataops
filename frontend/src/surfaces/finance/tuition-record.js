@@ -94,8 +94,8 @@ function tasksSection(tasks, tasksError, e) {
   const open = tasks.filter((task) => !["done", "skipped"].includes(task.status)).length;
   const rows = [...tasks]
     .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")))
-    .map((task) => `<li class="tuition-record__row">
-      <a href="/tasks?taskId=${e(task.id)}">${e(task.description || "Billing task")}</a>
+    .map((task) => `<li class="tuition-record__row row-open">
+      <a class="row-open__target" href="/tasks?taskId=${e(task.id)}">${e(task.description || "Billing task")}</a>
       <span class="tuition-record__row-meta">${e(TASK_STATUS[task.status] || "")}${
         task.date ? ` <span class="dk-mono">${e(tuitionDate(task.date))}</span>` : ""}</span>
     </li>`).join("");
@@ -114,8 +114,8 @@ function signedSection(item, e) {
     const signers = (entry.signers || []).map((signer) => signer.name).filter(Boolean);
     const signedBy = [...(entry.alreadySignedBy || []), ...signers].join(", ");
     const name = e(entry.title || "Signed agreement");
-    return `<li class="tuition-record__row">
-      ${entry.pdfPath ? `<a href="${e(entry.pdfPath)}" target="_blank" rel="noopener">${name}</a>` : `<span>${name}</span>`}
+    return `<li class="tuition-record__row row-open">
+      ${entry.pdfPath ? `<a class="row-open__target" href="${e(entry.pdfPath)}" target="_blank" rel="noopener">${name}</a>` : `<span>${name}</span>`}
       <span class="tuition-record__row-meta">${e([
         entry.signedAt ? `Signed ${tuitionDate(entry.signedAt)}` : "",
         signedBy ? `by ${signedBy}` : "",

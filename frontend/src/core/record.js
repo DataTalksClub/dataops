@@ -59,6 +59,18 @@ export function createDisclosureMemory() {
 }
 
 /**
+ * A click on a table row's own surface opens what the row's opener opens.
+ * A click on one of the row's controls, or one that ends a text selection,
+ * is left alone.
+ */
+export function openFromRow(event, openerSelector) {
+  if (event.defaultPrevented || event.button > 0) return;
+  if (event.target.closest("a, button, input, select, textarea, label, summary")) return;
+  if (String(globalThis.getSelection?.() || "")) return;
+  event.target.closest("tr")?.querySelector(openerSelector)?.click();
+}
+
+/**
  * A record-shaped loading state: where the head, the next step and the
  * first lines will land. One of these per open, in the record's container.
  */

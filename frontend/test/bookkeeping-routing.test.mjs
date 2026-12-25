@@ -21,7 +21,7 @@ function node(tag, dataset = {}, parent = null, href = "") {
     parent,
     link: null,
     getAttribute: (name) => (name === "href" ? href : null),
-    querySelector: (selector) => (selector === "a[data-record-link]" ? element.link : null),
+    querySelector: (selector) => (element.link && selector.split(",").some((part) => matchesPart(element.link, part.trim())) ? element.link : null),
     closest(selector) {
       let current = element;
       const parts = String(selector).split(",").map((part) => part.trim());
@@ -115,9 +115,12 @@ test("every row opens the record page its link names, from the link and from any
   assert.deepEqual(ledgerClickAction(node("td", {}, draft.row)), { action: "record", href: "/bookkeeping/invoices/draft-9" });
   assert.deepEqual(ledgerClickAction(draft.link), { action: "record", href: "/bookkeeping/invoices/draft-9" });
 
-  // So does an invoice listed under the table as not paid yet: a link outside any row.
-  const unpaid = node("a", { openInvoiceReview: "draft-8" }, node("li"), "/bookkeeping/invoices/draft-8");
+  // So does an invoice listed under the table as not paid yet, from its link and from the rest of its row.
+  const unpaidRow = node("li", { unpaidInvoice: "draft-8" });
+  const unpaid = node("a", { openInvoiceReview: "draft-8" }, unpaidRow, "/bookkeeping/invoices/draft-8");
+  unpaidRow.link = unpaid;
   assert.deepEqual(ledgerClickAction(node("span", {}, unpaid)), { action: "record", href: "/bookkeeping/invoices/draft-8" });
+  assert.deepEqual(ledgerClickAction(node("span", {}, unpaidRow)), { action: "record", href: "/bookkeeping/invoices/draft-8" });
 
   // A statement line without a transaction opens its page too.
   const line = linkedRow({ bankOnly: "bank-1" }, "/bookkeeping/statement-lines/2026-11/bank-1");
