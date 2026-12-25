@@ -109,7 +109,6 @@ export function createKnowledgeNavigation(context, services) {
     retry.addEventListener("click", async () => {
       retry.disabled = true;
       retry.setAttribute("aria-busy", "true");
-      retry.textContent = "Retrying…";
       try {
         await openDocument(path, {
           updateUrl: false,
@@ -119,7 +118,6 @@ export function createKnowledgeNavigation(context, services) {
         if (retry.isConnected) {
           retry.disabled = false;
           retry.removeAttribute("aria-busy");
-          retry.textContent = "Retry document";
         }
       }
     });

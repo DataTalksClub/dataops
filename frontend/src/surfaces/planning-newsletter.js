@@ -138,7 +138,7 @@ export function createNewsletterPlanner(context) {
       </div>
       <p class="planner-load-state" role="status">Loading newsletter issues…</p>
       <div class="planner-alerts" data-alerts></div>
-      <div class="newsletter-schedule" data-slots>Loading issues…</div>
+      <div class="newsletter-schedule" data-slots></div>
       ${renderNewsletterDialogMarkup()}`;
     documentList.append(surface);
     setRouteTitle("Newsletter");

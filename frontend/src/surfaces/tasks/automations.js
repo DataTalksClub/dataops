@@ -400,7 +400,7 @@ export function createAutomations(context) {
       paint();
       return;
     }
-    setControlPending(button, { pending: true, pendingLabel: "Saving…" });
+    setControlPending(button, { pending: true });
     try {
       await request(workApiUrl("/api/workspace-settings"), {
         method: "PUT",

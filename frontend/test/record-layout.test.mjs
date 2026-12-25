@@ -770,7 +770,7 @@ async function salesCampaignPage(detail, { queue = { items: [] }, respond } = {}
     workApiUrl: (path, params = {}) => `${path}${Object.keys(params).length ? `?${new URLSearchParams(params)}` : ""}`,
   });
   const rendering = surface.renderSalesCampaignsSurface();
-  const loading = root.textContent;
+  const loading = root.querySelector(".sc-pending").innerHTML;
   await rendering;
   return { root, requests, loading, record: root.querySelector(".dk-record") };
 }

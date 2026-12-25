@@ -16,8 +16,8 @@
   font-size: var(--dk-text-xl);
 }
 
-.newsletter-review__status:empty {
-  display: none;
+.newsletter-review__status {
+  min-height: 1lh;
 }
 
 .newsletter-review__status[data-tone="danger"] {

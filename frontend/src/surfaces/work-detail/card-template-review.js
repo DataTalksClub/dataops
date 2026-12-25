@@ -217,7 +217,8 @@ export function renderCardTemplateUpdate(card, data, context) {
   const apply = document.createElement("button");
   apply.type = "button";
   apply.className = "primary-button";
-  apply.textContent = detail.activeCardTemplateBusy ? "Applying…" : "Apply reviewed update";
+  apply.textContent = "Apply reviewed update";
+  if (detail.activeCardTemplateBusy) apply.setAttribute("aria-busy", "true");
   apply.disabled = (preview.taskChanges || []).some(({ action }) => action === "conflict") || detail.activeCardTemplateBusy ||
     detail.activeCardMutationBusy || detail.activeTaskMutationBusy;
   apply.addEventListener("click", () => applyCardTemplateUpdate(card.id, preview.previewToken, preview.targetOptionalGroups,

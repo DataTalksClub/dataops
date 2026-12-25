@@ -358,7 +358,8 @@ test("detail with no playbook has no playbook row; loading, a missing campaign a
   const m = mount(campaignPath("standalone:x"), () => new Promise((resolve) => { release = () => resolve({ campaign: { ...launch, playbook: null, coverage: null, units: [] } }); }));
   const rendering = m.surface.renderCampaignsSurface();
   // One loading state, with the way back already there.
-  assert.match(m.root.textContent, /Loading campaign…/);
+  assert.match(m.root.all("cg-pending")[0].innerHTML, /aria-label="Loading campaign"/);
+  assert.doesNotMatch(m.root.textContent, /Loading campaign/, "the skeleton is the one loading state");
   assert.equal(m.root.all("dk-record__back")[0].getAttribute("href"), "/campaigns");
   release();
   await rendering;

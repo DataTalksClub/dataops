@@ -515,7 +515,6 @@ body[data-workspace-view="sponsors"] .document-list {
   border-color: var(--dk-border-default);
   background: var(--dk-accent-soft);
   color: var(--dk-accent-default);
-  font-weight: 600;
   box-shadow: none;
 }.crm-pipeline button[aria-pressed="true"] strong {
   background: var(--dk-accent-default);
@@ -899,15 +898,6 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-text-heading);
   font-weight: 600;
 }
-/* The single loading state of a record open: reserved lines where the
-   record's sections land, under the header that already holds Back. */
-.sponsor-crm-surface .crm-record-loading {
-  display: grid;
-  gap: var(--dk-gap-control);
-  max-width: 40rem;
-}
-.sponsor-crm-surface .crm-record-loading .dk-skeleton:nth-child(2) { width: 72%; }
-.sponsor-crm-surface .crm-record-loading .dk-skeleton:nth-child(3) { width: 48%; }
 .booking-notes,
 .finance-recovery,
 .bookkeeping-surface .honest-state,

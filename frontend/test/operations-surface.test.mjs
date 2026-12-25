@@ -282,7 +282,7 @@ describe("Operations surface boundary", () => {
     assert.equal(runs, 6);
     assert.equal(retry.disabled, true);
     assert.equal(retry.getAttribute("aria-busy"), "true");
-    assert.match(retry.textContent, /Retrying diagnostics/);
+    assert.equal(retry.textContent, "Retry diagnostics", "a busy button keeps its label");
     for (const [index, release] of releases.entries()) {
       if (index === 0)
         release.resolve({ summary: { total: 0 }, validationErrors: [] });

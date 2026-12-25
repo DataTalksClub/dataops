@@ -49,10 +49,10 @@ export function guestSlotFieldDefinition(fieldDef, metadata, guestZone) {
   }) };
 }
 
-export function appendTimeChoiceSave({ fieldWrap, actionBtn, busy, draftContent, metadata, saveChanges, showWarning }) {
-  fieldWrap.append(actionBtn(
+export function appendTimeChoiceSave({ fieldWrap, actionBtn, busy, saving, draftContent, metadata, saveChanges, showWarning }) {
+  const save = actionBtn(
     "dk-button dk-button--secondary sponsor-doc-time-save",
-    busy ? "Saving…" : "Save time choice",
+    "Save time choice",
     "save-time-choice",
     () => {
       if (!draftContent.slotChoice) {
@@ -66,7 +66,9 @@ export function appendTimeChoiceSave({ fieldWrap, actionBtn, busy, draftContent,
       });
     },
     busy,
-  ));
+  );
+  if (saving) save.setAttribute("aria-busy", "true");
+  fieldWrap.append(save);
 }
 
 export function renderPodcastQuestionsView({ el, draftContent }) {
@@ -346,30 +348,29 @@ export function renderSponsorDocFormActions({
   actionBtn,
   internalEdit,
   busy,
+  saving = "",
   isSubmitted,
   saveChanges,
 }) {
+  // The button whose save is running keeps its label and width and shows the spinner.
+  const saveBtn = (className, text, action, status) => {
+    const button = actionBtn(className, text, action, () => saveChanges(status), busy);
+    if (saving === (status || "draft") && action !== "reopen-draft") button.setAttribute("aria-busy", "true");
+    return button;
+  };
   const actionsBar = el("div", "sponsor-doc-actions");
   const leftBtns = el("div", "sponsor-doc-actions__buttons");
   if (internalEdit) {
-    leftBtns.append(actionBtn(
-      "dk-button dk-button--primary",
-      busy ? "Saving…" : "Save internal changes",
-      "save-draft",
-      () => saveChanges(undefined),
-      busy,
-    ));
+    leftBtns.append(saveBtn("dk-button dk-button--primary", "Save internal changes", "save-draft"));
     actionsBar.append(leftBtns);
     return actionsBar;
   }
   const rightBtns = el("div", "sponsor-doc-actions__buttons");
-  const draftLabel = busy ? "Saving…" : isSubmitted ? "Save changes" : "Save draft";
-  leftBtns.append(actionBtn("dk-button dk-button--secondary", draftLabel, "save-draft", () => saveChanges(undefined), busy));
+  leftBtns.append(saveBtn("dk-button dk-button--secondary", isSubmitted ? "Save changes" : "Save draft", "save-draft"));
   if (isSubmitted) {
-    rightBtns.append(actionBtn("dk-button dk-button--secondary", "Reopen as Draft", "reopen-draft", () => saveChanges("draft"), busy));
+    rightBtns.append(saveBtn("dk-button dk-button--secondary", "Reopen as Draft", "reopen-draft", "draft"));
   } else {
-    const submitLabel = busy ? "Submitting…" : "Mark as Submitted / Ready";
-    rightBtns.append(actionBtn("dk-button dk-button--primary", submitLabel, "submit-ready", () => saveChanges("submitted"), busy));
+    rightBtns.append(saveBtn("dk-button dk-button--primary", "Mark as Submitted / Ready", "submit-ready", "submitted"));
   }
   actionsBar.append(leftBtns, rightBtns);
   return actionsBar;

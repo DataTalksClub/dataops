@@ -841,7 +841,7 @@ export function createPromotionSurface(context) {
       return;
     }
     if (!plan) {
-      content.replaceChildren(el(documentRef, "p", "dk-loading", "Loading the content queue…"));
+      content.replaceChildren(el(documentRef, "p", "dk-muted", "Loading the content queue…"));
       return;
     }
     const { groups, items, headed } = queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned });

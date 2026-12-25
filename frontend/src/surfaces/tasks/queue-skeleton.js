@@ -26,7 +26,7 @@ export function renderQueueSkeleton() {
 
   for (let i = 0; i < 6; i++) {
     const row = document.createElement("div");
-    row.className = "ops-queue-skeleton-row dk-skeleton-row";
+    row.className = "ops-queue-skeleton-row";
     row.setAttribute("aria-hidden", "true");
 
     const check = document.createElement("div");

@@ -784,9 +784,10 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
       body.append(callout);
-      const again = el(documentRef, "button", "dk-button dk-button--primary", running ? "Checking…" : "Try again");
+      const again = el(documentRef, "button", "dk-button dk-button--primary", "Try again");
       again.type = "button";
       again.disabled = running;
+      if (running) again.setAttribute("aria-busy", "true");
       again.addEventListener("click", () => void run());
       foot.append(focusable(again, "again"));
     } else if (draft?.bulk) {
@@ -807,9 +808,10 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       );
     } else {
       renderDone(body);
-      const again = el(documentRef, "button", "dk-button dk-button--secondary", running ? "Checking…" : "Check again");
+      const again = el(documentRef, "button", "dk-button dk-button--secondary", "Check again");
       again.type = "button";
       again.disabled = running;
+      if (running) again.setAttribute("aria-busy", "true");
       again.addEventListener("click", () => void run());
       const finish = el(documentRef, "button", "dk-button dk-button--primary", "Done");
       finish.type = "button";

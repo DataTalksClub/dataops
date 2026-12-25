@@ -99,7 +99,7 @@ describe("owning-surface feedback primitives", () => {
     const running = retry.dispatch("click");
     assert.equal(retry.disabled, true);
     assert.equal(retry.getAttribute("aria-busy"), "true");
-    assert.equal(retry.textContent, "Retry loading tasks…");
+    assert.equal(retry.textContent, "Retry loading tasks");
     release();
     await running;
     assert.equal(calls, 1);
@@ -131,7 +131,7 @@ describe("owning-surface feedback primitives", () => {
     assert.equal(retry.isConnected, false);
     assert.equal(retry.disabled, true);
     assert.equal(retry.getAttribute("aria-busy"), "true");
-    assert.equal(retry.textContent, "Retry loading tasks…");
+    assert.equal(retry.textContent, "Retry loading tasks");
   });
 
   test("separates not-loaded, failed, partial, empty, and ready data states", () => {
@@ -216,13 +216,13 @@ describe("owning-surface feedback primitives", () => {
     assert.equal(error.hidden, true);
   });
 
-  test("names the pending operation without stealing focus", () => {
+  test("marks the pending control busy without changing its label or stealing focus", () => {
     const button = new FakeElement("button");
     button.textContent = "Create task";
-    setControlPending(button, { pending: true, pendingLabel: "Creating task…" });
+    setControlPending(button, { pending: true });
     assert.equal(button.disabled, true);
     assert.equal(button.getAttribute("aria-busy"), "true");
-    assert.equal(button.textContent, "Creating task…");
+    assert.equal(button.textContent, "Create task", "the label, and so the width, stays");
     assert.equal(button.focused, false);
     setControlPending(button, { pending: false, label: "Create task" });
     assert.equal(button.disabled, false);

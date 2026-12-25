@@ -1,5 +1,5 @@
 import { escapeHtml as escape } from "../../core/html.js";
-import { recordLayout } from "../../core/record.js";
+import { recordLayout, recordSkeletonMarkup } from "../../core/record.js";
 import { html } from "./shared.js";
 import {
   activityItemMarkup,
@@ -110,11 +110,7 @@ export function recordLoadingMarkup({ dealMode = false, returnLabel = "Back" } =
       title: `${label}…`,
       titleAttributes: 'data-record-title tabindex="-1"',
     })}
-    <div class="crm-record-loading" role="status" aria-label="${label}">
-      <span class="dk-skeleton"></span>
-      <span class="dk-skeleton"></span>
-      <span class="dk-skeleton"></span>
-    </div>
+    ${recordSkeletonMarkup(label)}
   </article>`;
 }
 
@@ -185,7 +181,7 @@ export function archiveDisclosureMarkup(archive, context = {}) {
       ? html`<button type="button" data-archive-more>Load older (${escape(count)})</button>`
       : ""}
     ${archive.status === "loading-more"
-      ? html`<button type="button" disabled>Loading older…</button>`
+      ? html`<button type="button" disabled aria-busy="true">Load older (${escape(count)})</button>`
       : ""}
   </details>`;
 }

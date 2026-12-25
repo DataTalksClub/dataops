@@ -1373,8 +1373,8 @@
   display: grid;
   gap: var(--dk-space-2);
 }
-.card-livestream__message:empty {
-  display: none;
+.card-livestream__message {
+  min-height: 1lh;
 }
 .card-livestream__problem-text {
   margin: 0;

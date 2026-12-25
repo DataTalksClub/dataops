@@ -565,7 +565,6 @@ export function createKnowledgeSearch(context, services) {
     retry.addEventListener("click", async () => {
       retry.disabled = true;
       retry.setAttribute("aria-busy", "true");
-      retry.textContent = "Retrying…";
       focusSearchFeedback = true;
       try {
         await refreshDocuments();
@@ -573,7 +572,6 @@ export function createKnowledgeSearch(context, services) {
         if (retry.isConnected) {
           retry.disabled = false;
           retry.removeAttribute("aria-busy");
-          retry.textContent = "Retry search";
         }
       }
     });

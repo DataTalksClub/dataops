@@ -406,7 +406,8 @@ test("the Slop score row reports scoring and unavailable states without crashing
   const scoring = detail(unit(), { slop: { "u-1": { status: "scoring" } } });
   const scoringBtn = scoring.body.querySelector('[data-act="recalculate"]');
   assert.equal(scoringBtn.disabled, true);
-  assert.equal(scoringBtn.textContent, "Scoring…");
+  assert.equal(scoringBtn.getAttribute("aria-busy"), "true");
+  assert.equal(scoringBtn.textContent, "Recalculate", "a busy button keeps its label");
   assert.equal(slopRow(scoring.body).open, true);
 
   const down = detail(unit({

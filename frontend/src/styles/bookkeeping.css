@@ -841,8 +841,7 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
 .tuition-list__retry { margin: 0 var(--dk-space-4); }
 .tuition-list__tools { margin-block: var(--dk-space-3); }
 .tuition-list__tools .dk-input { width: min(var(--dk-size-panel), 100%); }
-.tuition-list__status { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.tuition-list__status:empty { display: none; }
+.tuition-list__status { min-height: 1lh; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .tuition-list__retry { justify-self: start; }
 .tuition-list__row {
   display: flex;

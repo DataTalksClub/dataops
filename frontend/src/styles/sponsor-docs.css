@@ -152,7 +152,6 @@
 
 .sponsor-doc-field__count.is-over {
   color: var(--dk-danger-text);
-  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-doc-field__error {

@@ -472,10 +472,10 @@ export function createCardHead(context) {
   const more = [];
   if (parked) {
     secondary.push({
-      label: detail.activeCardPanelDraft?.kind === "resume" ? "Resuming…" : "Resume",
+      label: "Resume",
       disabled: mutationBusy,
       onClick: () => resumeCardPanel?.(card.id),
-      attrs: { "data-card-resume": "" },
+      attrs: { "data-card-resume": "", ...(detail.activeCardPanelDraft?.kind === "resume" ? { "aria-busy": "true" } : {}) },
     });
   }
   if (!archived && typeof updateCardSponsored === "function") {
@@ -490,7 +490,7 @@ export function createCardHead(context) {
   }
   if (!archived && !parked) {
     more.push({
-      label: detail.activeCardPanelDraft?.kind === "park" ? "Parking…" : "Park card",
+      label: "Park card",
       title: "Move to the parked Archive category",
       disabled: mutationBusy,
       onClick: () => parkCardPanel?.(card.id),

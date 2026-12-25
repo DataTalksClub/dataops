@@ -216,7 +216,7 @@
   display: block;
   flex: 0 0 auto;
   color: var(--dk-warning-text);
-}.planner-load-state { min-height: 20px; margin: -4px 0 -4px; color: var(--dk-text-muted); font-size: 12px; }.planner-load-state:empty { display: none; }.planner-alerts:empty { display: none; }.planner-alerts { display: grid; gap: 8px; }.planner-alert {
+}.planner-load-state { min-height: 20px; margin: -4px 0 -4px; color: var(--dk-text-muted); font-size: 12px; }.planner-alerts:empty { display: none; }.planner-alerts { display: grid; gap: 8px; }.planner-alert {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -1147,12 +1147,6 @@ a.calendar-day-timeline-title:hover {
 
 /* The per-issue page: one issue's facts under the planner header. */
 /* Issue page (/newsletter/<id>): a record page (dakit record detail). */
-.newsletter-issue-skeleton {
-  display: grid;
-  gap: var(--dk-gap-control);
-}
-.newsletter-issue-skeleton .dk-skeleton:nth-child(2) { width: 72%; }
-.newsletter-issue-skeleton .dk-skeleton:nth-child(3) { width: 48%; }
 .newsletter-issue-unavailable {
   margin: 0;
   color: var(--dk-text-muted);
@@ -1265,11 +1259,10 @@ a.calendar-day-timeline-title:hover {
   gap: var(--dk-space-3);
   min-width: 0;
 }
+/* One line stays reserved, so a save message does not push the panes down. */
 .newsletter-editor__status {
+  min-height: 1lh;
   margin: 0;
-}
-.newsletter-editor__status:empty {
-  display: none;
 }
 .newsletter-editor__status[data-tone="danger"] {
   color: var(--dk-danger-text);

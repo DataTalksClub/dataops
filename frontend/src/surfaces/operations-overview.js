@@ -103,10 +103,7 @@ export function renderSurfaceSummary(view = {}) {
     retry.textContent = retryLabel;
     retry.setAttribute("aria-label", `${retryLabel}: ${label}`);
     retry.addEventListener("click", async () => {
-      setControlPending(retry, {
-        pending: true,
-        pendingLabel: `${retryLabel}…`,
-      });
+      setControlPending(retry, { pending: true });
       try {
         await view.onRetry();
       } finally {
@@ -201,13 +198,14 @@ export function createFormFeedback() {
   };
 }
 
+// A pending control keeps its label, so its width never changes; aria-busy and
+// the disabled state say it is working.
 export function setControlPending(control, options = {}) {
   if (!control) return control;
   const pending = Boolean(options.pending);
   control.disabled = pending;
   if (pending) {
     control.setAttribute("aria-busy", "true");
-    if (options.pendingLabel) control.textContent = options.pendingLabel;
   } else {
     control.removeAttribute("aria-busy");
     if (options.label) control.textContent = options.label;

@@ -182,7 +182,8 @@ export function createTemplateRecord(context) {
       text: "Choose the cards to update",
       meta: view.batchMessage,
       action: {
-        label: view.batchBusy ? "Applying…" : `Apply ${countLabel(selected, "selected card")}`,
+        label: `Apply ${countLabel(selected, "selected card")}`,
+        attrs: view.batchBusy ? { "aria-busy": "true" } : {},
         disabled: view.batchBusy || selected === 0,
         onClick: () => actions.applyReview(template, review),
       },
@@ -213,9 +214,11 @@ export function createTemplateRecord(context) {
     textarea.disabled = view.editorBusy;
     textarea.addEventListener("input", () => actions.draftDefinition(textarea.value));
     const row = el("div", "template-editor__actions");
+    const save = button("Save definition", "dk-button dk-button--primary",
+      () => actions.saveDefinition(template, textarea.value), view.editorBusy);
+    if (view.editorBusy) save.setAttribute("aria-busy", "true");
     row.append(
-      button(view.editorBusy ? "Saving…" : "Save definition", "dk-button dk-button--primary",
-        () => actions.saveDefinition(template, textarea.value), view.editorBusy),
+      save,
       button("Cancel", "dk-button dk-button--secondary", () => actions.closeEditor(), view.editorBusy),
     );
     section.append(title, help, textarea);

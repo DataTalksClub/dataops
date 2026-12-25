@@ -1,5 +1,10 @@
 /* The shared kit owns chrome. Product rules only place existing surfaces. */
 .dk-main.page-shell { display: block; height: auto; overflow: auto; }
+/* A list that grows past the fold must not shift sideways when its scrollbar
+   arrives. Phones overlay the scrollbar and need the width. */
+@media (min-width: 821px) {
+  .dk-main.page-shell { scrollbar-gutter: stable; }
+}
 #main-content .view { overflow: visible; padding: 0; }
 .dk-nav-item__icon svg { width: 20px; height: 20px; }
 .dk-sidebar svg, .dk-topbar svg, .dk-account-menu svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

@@ -88,10 +88,7 @@ export function createQuickTaskActions(context) {
         return;
       }
       taskSubmitInFlight = true;
-      setControlPending(createBtn, {
-        pending: true,
-        pendingLabel: "Creating task…",
-      });
+      setControlPending(createBtn, { pending: true });
       feedback.pending("Creating task…");
       const routeToken = getActiveWorkspaceRouteToken();
       try {
@@ -348,10 +345,7 @@ export function createQuickTaskActions(context) {
         browser.input.value !== "unclassified" ? browser.input.value : null;
       if (nextBrowser !== preset.browserRequirement) body.browserRequirement = nextBrowser;
       scheduleSubmitInFlight = true;
-      setControlPending(submitBtn, {
-        pending: true,
-        pendingLabel: editing ? "Saving schedule…" : "Creating schedule…",
-      });
+      setControlPending(submitBtn, { pending: true });
       feedback.pending(editing ? "Saving schedule…" : "Creating schedule…");
       const routeToken = getActiveWorkspaceRouteToken();
       try {

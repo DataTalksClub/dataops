@@ -499,7 +499,7 @@ export function createCampaignsSurface(context) {
     // One loading state, shaped like the record that will replace it.
     const pending = h("div", "cg-pending");
     pending.innerHTML = recordSkeletonMarkup("Loading campaign");
-    surface.append(bareHead(), h("p", "cg-loading", "Loading campaign…"), pending);
+    surface.append(bareHead(), pending);
 
     let campaign;
     try {

@@ -356,7 +356,7 @@ export function createSalesCampaignsSurface(context) {
   function loadingState() {
     const pending = h("div", "sc-pending");
     pending.innerHTML = recordSkeletonMarkup("Loading campaign");
-    return [part("head", { back: BACK, context: ["Sales campaign"] }), h("p", "sc-note", "Loading campaign…"), pending];
+    return [part("head", { back: BACK, context: ["Sales campaign"] }), pending];
   }
 
   // Not found or failed: which campaign, why, and the way back or Retry.

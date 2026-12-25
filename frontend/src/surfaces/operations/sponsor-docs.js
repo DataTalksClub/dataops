@@ -147,6 +147,8 @@ export function createSponsorDocPage({
   let feedbackMsg = "";
   let feedbackTone = "info";
   let busy = false;
+  // Which save is running: "draft", "submitted" or "time-choice"; its button shows the spinner.
+  let saving = "";
   let unbindCode = null;
 
   const el = (tag, className, text) => {
@@ -341,6 +343,7 @@ export function createSponsorDocPage({
     }
     fieldErrors = {};
     busy = true;
+    saving = timeChoiceIntent ? "time-choice" : nextStatus || "draft";
     feedbackMsg = "";
     render();
     try {
@@ -390,6 +393,7 @@ export function createSponsorDocPage({
   async function rotateStaffCode() {
     if (busy || !doc) return;
     busy = true;
+    saving = "";
     render();
     try {
       const payload = await request(`/api/sponsor-docs/${encodeURIComponent(docId)}/rotate-code`, {
@@ -414,6 +418,7 @@ export function createSponsorDocPage({
   async function sendSponsorEmailFromOrin() {
     if (busy || !doc) return;
     busy = true;
+    saving = "";
     render();
     try {
       // The server finds the owning email-sponsor Task from the doc's Card.
@@ -721,7 +726,7 @@ export function createSponsorDocPage({
             });
             if (fieldDef.key === "slotChoice" && guestSchedule) {
               appendTimeChoiceSave({
-                fieldWrap, actionBtn, busy, draftContent, metadata: doc.eventMetadata, saveChanges,
+                fieldWrap, actionBtn, busy, saving: busy && saving === "time-choice", draftContent, metadata: doc.eventMetadata, saveChanges,
                 showWarning: (message) => { feedbackMsg = message; feedbackTone = "warning"; render(); },
               });
             }
@@ -851,12 +856,8 @@ export function createSponsorDocPage({
       form.addEventListener("submit", (event) => { event.preventDefault(); saveChanges(undefined); });
       form.append(autosave.statusNode());
       form.append(renderSponsorDocFormActions({
-        el,
-        actionBtn,
-        internalEdit,
-        busy,
-        isSubmitted,
-        saveChanges,
+        el, actionBtn, internalEdit, busy, isSubmitted, saveChanges,
+        saving: busy ? saving : "",
       }));
       return form;
     };

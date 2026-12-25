@@ -271,7 +271,7 @@ export function createRecurringTasks(context) {
     );
     if (!confirmed) return;
     const routeToken = getActiveWorkspaceRouteToken();
-    setControlPending(button, { pending: true, pendingLabel: "Deleting…" });
+    setControlPending(button, { pending: true });
     try {
       await request(
         workApiUrl(`/api/recurring/${encodeURIComponent(config.id)}`),
@@ -307,10 +307,7 @@ export function createRecurringTasks(context) {
   async function toggleRecurringConfig(configId, enabled, button) {
     const originalText = button?.textContent || (enabled ? "Resume" : "Pause");
     const routeToken = getActiveWorkspaceRouteToken();
-    setControlPending(button, {
-      pending: true,
-      pendingLabel: enabled ? "Resuming…" : "Pausing…",
-    });
+    setControlPending(button, { pending: true });
     try {
       await request(
         workApiUrl(`/api/recurring/${encodeURIComponent(configId)}`),

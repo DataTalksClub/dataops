@@ -363,10 +363,7 @@ export function createQuickCardForm(context) {
         return;
       }
       cardSubmitInFlight = true;
-      setControlPending(createBtn, {
-        pending: true,
-        pendingLabel: "Creating card…",
-      });
+      setControlPending(createBtn, { pending: true });
       feedback.pending("Creating card…");
       const routeToken = getActiveWorkspaceRouteToken();
       try {

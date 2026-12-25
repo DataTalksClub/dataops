@@ -10,7 +10,7 @@
 import { canOfferPath } from "../core/access.js";
 import { formatDayMonth, formatIssueDate } from "../core/dates.js";
 import { escapeHtml } from "../core/html.js";
-import { recordLayout } from "../core/record.js";
+import { recordLayout, recordSkeletonMarkup } from "../core/record.js";
 import { sponsorRecordPath } from "../core/sponsor-routes.js";
 import { formatWhen } from "./operations/newsletter-editor-dom.js";
 import { berlinLabel } from "./operations/newsletter-email-review.js";
@@ -286,9 +286,7 @@ const plainHeadMarkup = (title) => recordLayout.headMarkup({
 export function issueLoadingMarkup() {
   return `<article class="dk-record" data-issue-loading>
     ${plainHeadMarkup("Loading newsletter issue…")}
-    <div class="newsletter-issue-skeleton" role="status" aria-label="Loading newsletter issue">
-      <span class="dk-skeleton"></span><span class="dk-skeleton"></span><span class="dk-skeleton"></span>
-    </div>
+    ${recordSkeletonMarkup("Loading newsletter issue")}
   </article>`;
 }
 

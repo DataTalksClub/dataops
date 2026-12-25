@@ -664,10 +664,7 @@ export function createAdminSurface(context) {
         return;
       }
       userSubmitInFlight = true;
-      setControlPending(submit, {
-        pending: true,
-        pendingLabel: isEdit ? "Saving user…" : "Creating user…",
-      });
+      setControlPending(submit, { pending: true });
       feedback.pending(isEdit ? "Saving user…" : "Creating user…");
       const routeToken = getActiveWorkspaceRouteToken();
       try {
@@ -847,7 +844,6 @@ export function createAdminSurface(context) {
       const runId = ++diagnosticsRunId;
       retryDiagnostics.disabled = true;
       retryDiagnostics.setAttribute("aria-busy", "true");
-      retryDiagnostics.textContent = "Retrying diagnostics…";
       diagnosticsSummary.dataset.summaryState = "loading";
       diagnosticsSummary.setAttribute("role", "status");
       diagnosticsSummary.setAttribute("aria-live", "polite");
@@ -893,7 +889,6 @@ export function createAdminSurface(context) {
       if (answered < 3) {
         retryDiagnostics.disabled = false;
         retryDiagnostics.removeAttribute("aria-busy");
-        retryDiagnostics.textContent = "Retry diagnostics";
       }
       const qualityTotal = Number(quality.value?.summary?.total || 0);
       const qualityErrors = Number(

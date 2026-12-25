@@ -491,8 +491,9 @@ export function createUnitDetail(documentRef, { unit, occasion = null, today = "
     }
     if (canScore) {
       const scoring = state?.status === "scoring";
-      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button--secondary dk-button--sm", "recalculate", null, () => actions.recalculate(unit));
+      const retry = button("Recalculate", "dk-button--secondary dk-button--sm", "recalculate", null, () => actions.recalculate(unit));
       retry.disabled = scoring;
+      if (scoring) retry.setAttribute("aria-busy", "true");
       retry.title = scoring ? "The scorer is checking the current copy" : "Score the current copy again through the slop scorer";
       const row = el(documentRef, "div", "dk-cluster");
       row.append(retry);
