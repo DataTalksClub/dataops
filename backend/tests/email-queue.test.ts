@@ -12,6 +12,7 @@ import { createUserWithId } from '../src/db/users';
 import { setDefaultAssignee } from '../src/db/workspaceSettings';
 import { handler } from '../src/handler';
 import { drainEmailQueue } from '../src/emailQueue/drain';
+import { emailQueueView } from '../src/routes/emailQueue';
 import { OUTBOX_BACKLOG_ACTOR, OUTBOX_BACKLOG_TASK_ID } from '../src/emailQueue/backlogTask';
 import { emailQueueItemId } from '../src/emailQueue/repository';
 import { addDays } from '../src/relativeDates';
@@ -33,6 +34,9 @@ const ALEXEY = '10000000-0000-0000-0000-000000000002';
 const OTHER_ADMIN = '10000000-0000-0000-0000-000000000003';
 /** A non-admin account: the email queue is closed to it. */
 const OPERATOR = '10000000-0000-0000-0000-000000000004';
+const ORIN_FROM = 'orin@datatalks.club';
+const COLD_FROM = 'alexey@datatalksclub.com';
+const COLD_CONNECTION = 'datatalksclub-com';
 
 function invoke(method: string, path: string, body?: unknown, actorId: string = ORIN) {
   const url = new URL(path, 'http://email-queue.test');
@@ -64,12 +68,20 @@ type StubMode = 'ok' | 'drop' | 'drop-accepted' | 'reject' | 'no-id';
 
 /** The Dapier token broker and the Gmail API, as the sender sees them. Nothing leaves the process. */
 function gmailStub() {
-    // `lookup: 'auto'` answers a Message-ID search from what Gmail was really handed.
-  const state = { mode: 'ok' as StubMode, lookup: 'unknown' as 'unknown' | 'not_found' | 'auto', sent: [] as string[], sends: 0 };
+  // `lookup: 'auto'` answers a Message-ID search from what Gmail was really handed.
+  const state = {
+    mode: 'ok' as StubMode, lookup: 'unknown' as 'unknown' | 'not_found' | 'auto', sent: [] as string[], sends: 0,
+    coldAccount: null as string | null, connections: [] as string[], lookupConnections: [] as string[],
+  };
   const fetchImpl: typeof fetch = async (url, init) => {
     const target = String(url);
     if (target.endsWith('/api/agent/token')) {
-      return new Response(JSON.stringify({ access_token: 'gmail-token', provider_account_id: 'orin@datatalks.club' }), { status: 200 });
+      const { connection_id: connection } = JSON.parse(String(init?.body));
+      state.connections.push(connection);
+      const account = connection === COLD_CONNECTION ? state.coldAccount : connection === 'google-calendar-orin' ? ORIN_FROM : null;
+      return account
+        ? Response.json({ access_token: connection, provider_account_id: account })
+        : new Response('{}', { status: 404 });
     }
     if (target.includes('/messages/send')) {
       state.sends += 1;
@@ -89,6 +101,7 @@ function gmailStub() {
       ] } }] }), { status: 200 });
     }
     if (target.includes('/messages?')) {
+      state.lookupConnections.push(new Headers(init?.headers).get('Authorization') || '');
       if (state.lookup === 'unknown') return new Response('{}', { status: 500 });
       const needle = `Message-ID: ${new URL(target).searchParams.get('q')?.replace(/^rfc822msgid:/, '')}`;
       const index = state.sent.findIndex((mime) => mime.includes(needle));
@@ -190,8 +203,11 @@ describe('email outbox', () => {
     // 25 approved items, 10 a day: today, tomorrow, then the last five the day after.
     const now = new Date('2026-12-04T12:00:00Z');
     const today = berlinDay(now);
-    const queue = Array.from({ length: 25 }, (_, index) => ({ id: `eq-${index}`, approvedAt: new Date(now.getTime() + index).toISOString() }));
-    const plan = planSchedule(queue, {}, { now, dailyLimit: 10 });
+    const queue = Array.from({ length: 25 }, (_, index) => ({
+      id: `eq-${index}`, from: ORIN_FROM, paced: true, approvedAt: new Date(now.getTime() + index).toISOString(),
+    }));
+    const caps = { [ORIN_FROM]: { dailyLimit: 10, usage: {} } };
+    const plan = planSchedule(queue, { now, caps });
     const days = queue.map((entry) => plan.get(entry.id)!.sendDate);
     assert.deepEqual([...new Set(days)], [today, addDays(today, 1), addDays(today, 2)]);
     assert.equal(days.filter((day) => day === today).length, 10);
@@ -199,21 +215,21 @@ describe('email outbox', () => {
     assert.equal(plan.get('eq-24')!.rollovers, 2, 'the last item was pushed past two full days');
     assert.equal(plan.get('eq-3')!.rollovers, 0);
 
-    const view = pacingView(plan, {}, { now, dailyLimit: 10 });
+    const view = pacingView(plan, { now, caps });
     assert.equal(view.firstSendDate, today);
     assert.deepEqual(view.subsequentSendDates, [addDays(today, 1), addDays(today, 2)]);
     assert.equal(view.timezone, 'Europe/Berlin');
     assert.equal(view.days[0].remaining, 10);
 
     // Already-claimed sends count against their own day only.
-    const used = { [today]: 10 };
-    const full = planSchedule(queue.slice(0, 2), used, { now, dailyLimit: 10 });
+    const usedCaps = { [ORIN_FROM]: { dailyLimit: 10, usage: { [today]: 10 } } };
+    const full = planSchedule(queue.slice(0, 2), { now, caps: usedCaps });
     assert.equal(full.get('eq-0')!.sendDate, addDays(today, 1));
     assert.equal(full.get('eq-0')!.rollovers, 1);
-    assert.equal(pacingView(full, used, { now, dailyLimit: 10 }).days[0].remaining, 0);
+    assert.equal(pacingView(full, { now, caps: usedCaps }).days[0].remaining, 0);
 
     // A lower bound in the future pushes an item to that Berlin day.
-    const later = planSchedule([{ id: 'eq-later', approvedAt: now.toISOString(), sendAfter: '2026-12-24T10:00:00Z' }], {}, { now, dailyLimit: 10 });
+    const later = planSchedule([{ ...queue[0], id: 'eq-later', sendAfter: '2026-12-24T10:00:00Z' }], { now, caps });
     assert.equal(later.get('eq-later')!.sendDate, '2026-12-24');
 
     // Berlin days are civil days, not 24-hour slots: 2027-03-28 is 23 hours long.
@@ -928,6 +944,128 @@ describe('email outbox', () => {
       assert.equal(imported.items[0].status, 'pending-approval');
       assert.deepEqual(imported.items[0].attachments.map((entry: any) => [entry.name, entry.fileId]), [['INVOICE.pdf', invoice.fileId]]);
     });
+  });
+
+  async function queueFrom(key: string, from: string, kind = 'outreach') {
+    const body = customBody(key);
+    return call('POST', '/api/email-queue/items', { ...body, kind, content: { ...body.content, from } });
+  }
+
+  async function approveFrom(key: string, from: string, kind = 'outreach') {
+    const { status, item } = await queueFrom(key, from, kind);
+    assert.equal(status, 201);
+    assert.equal((await approveAsAlexey(item.id, item.revision)).status, 200);
+    return item.id as string;
+  }
+
+  it('creates and shows a registered sender before its Dapier connection exists, and rejects other addresses', async () => {
+    gmail = gmailStub();
+    const cold = await queueFrom('cold-create', ' Alexey@DataTalksClub.com ');
+    assert.equal(cold.status, 201);
+    assert.equal(cold.item.from, COLD_FROM);
+    assert.equal(cold.item.status, 'pending-approval');
+    const shown = await call('GET', `/api/email-queue/items/${cold.item.id}`);
+    assert.equal(shown.item.from, COLD_FROM);
+    assert.equal(shown.revisions[0].contentHash, cold.item.contentHash);
+    for (const sender of ['unknown@example.invalid', 'malformed']) {
+      const { status, error } = await queueFrom('unregistered-create', sender);
+      assert.equal(status, 400);
+      assert.deepEqual(error, { code: 'invalid_request', message: 'from must be a registered email outbox sender' });
+    }
+    assert.deepEqual(gmail.connections, []);
+    assert.equal((await approveAsAlexey(cold.item.id, cold.item.revision)).status, 200);
+    const orin = await approveFrom('orin-alongside-cold', ORIN_FROM);
+
+    await drainEmailQueue(client, { now: sendDay() });
+    assert.ok(gmail.connections.includes(COLD_CONNECTION));
+    assert.ok(gmail.connections.includes('google-calendar-orin'));
+    const failed = (await call('GET', `/api/email-queue/items/${cold.item.id}`)).item;
+    assert.equal(failed.failure.reason, 'dapier_token_http_404');
+    assert.match(failed.failure.message, /"datatalksclub-com" does not exist/);
+    assert.equal((await call('GET', `/api/email-queue/items/${orin}`)).item.status, 'sent');
+    assert.ok(gmail.sent.some((mime) => mime.includes(`From: Orin <${ORIN_FROM}>\r\n`)));
+    assert.ok(gmail.sent.every((mime) => !mime.includes(`From: ${COLD_FROM}`)));
+    assert.equal((await call('POST', `/api/email-queue/items/${cold.item.id}/hold`, { revision: cold.item.revision })).status, 200);
+  });
+
+  it('drains and reconciles the cold sender only through its verified mailbox', async () => {
+    gmail = gmailStub();
+    gmail.coldAccount = ORIN_FROM;
+    const id = await approveFrom('cold-reconcile', COLD_FROM);
+    const path = `/api/email-queue/items/${id}`;
+    const now = sendDay();
+    await drainEmailQueue(client, { now });
+    assert.equal((await call('GET', path)).item.failure.reason, 'wrong_sender_identity');
+    assert.equal(gmail.sends, 0);
+
+    gmail.coldAccount = COLD_FROM;
+    gmail.mode = 'drop-accepted';
+    const attempted = new Date(now.getTime() + 6 * 60_000);
+    await drainEmailQueue(client, { now: attempted });
+    assert.equal((await call('GET', path)).item.status, 'unknown');
+    assert.equal(gmail.sent.length, 1);
+    assert.ok(gmail.sent[0].includes(`From: ${COLD_FROM}\r\n`));
+
+    gmail.lookup = 'auto';
+    gmail.coldAccount = ORIN_FROM;
+    await drainEmailQueue(client, { now: new Date(attempted.getTime() + 6 * 60_000) });
+    assert.equal((await call('GET', path)).item.status, 'unknown');
+    assert.deepEqual(gmail.lookupConnections, []);
+    gmail.coldAccount = COLD_FROM;
+    await drainEmailQueue(client, { now: new Date(attempted.getTime() + 12 * 60_000) });
+    assert.deepEqual(gmail.lookupConnections, [`Bearer ${COLD_CONNECTION}`]);
+    assert.deepEqual(gmail.connections, Array(4).fill(COLD_CONNECTION));
+    const { item } = await call('GET', path);
+    assert.equal(item.status, 'sent');
+    assert.equal(item.receipt.messageId, 'gmail-1');
+    assert.equal(gmail.sends, 1);
+  });
+
+  it('forecasts and claims two cold slots independently of Orin, including transactional cold mail', async () => {
+    gmail = gmailStub();
+    gmail.coldAccount = COLD_FROM;
+    const coldIds = [
+      await approveFrom('cold-cap-1', COLD_FROM),
+      await approveFrom('cold-cap-2', COLD_FROM),
+      await approveFrom('cold-cap-3', COLD_FROM, 'transactional'),
+    ];
+    const orin = await approveFrom('orin-cap-independent', ORIN_FROM);
+    const now = sendDay();
+    const today = berlinDay(now);
+    const tomorrow = addDays(today, 1);
+    const forecast = await emailQueueView(client, now);
+    const due = forecast.items.filter((item) => coldIds.includes(item.id));
+    assert.deepEqual(due.map((item) => item.sendDate).sort(), [today, today, tomorrow]);
+    assert.equal(forecast.items.find((item) => item.id === orin)?.sendDate, today);
+    assert.equal(forecast.pacing.bySender[COLD_FROM].dailyLimit, 2);
+    assert.equal(forecast.pacing.bySender[ORIN_FROM].dailyLimit, 10);
+
+    await Promise.all([drainEmailQueue(client, { now }), drainEmailQueue(client, { now })]);
+    const after = await emailQueueView(client, now);
+    assert.equal(after.pacing.bySender[COLD_FROM].days[0].used, 2);
+    assert.equal(after.pacing.bySender[ORIN_FROM].days[0].used, 1);
+    assert.equal(after.items.filter((item) => coldIds.includes(item.id) && item.status === 'sent').length, 2);
+    assert.equal(after.items.find((item) => item.id === orin)?.status, 'sent');
+    assert.equal(gmail.sent.filter((mime) => mime.includes(`From: ${COLD_FROM}`)).length, 2);
+    const rolled = after.items.find((item) => coldIds.includes(item.id) && item.status === 'scheduled');
+    assert.equal(rolled?.sendDate, tomorrow);
+    assert.equal(rolled?.dailyRemaining, 2);
+  });
+
+  it('updates independent caps through versioned settings and preserves them in Orin-only updates', async () => {
+    const settings = await call('GET', '/api/email-queue/settings');
+    assert.equal(settings.senderDailyLimits[COLD_FROM], 2);
+    const update = { dailyLimit: 10, version: settings.version };
+    const invalid = await call('PUT', '/api/email-queue/settings', { ...update, senderDailyLimits: { [ORIN_FROM]: 2 } });
+    assert.equal(invalid.error.code, 'invalid_request');
+    const saved = await call('PUT', '/api/email-queue/settings', { ...update, senderDailyLimits: { [COLD_FROM]: 1 } });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.senderDailyLimits, { [COLD_FROM]: 1 });
+    const unchanged = await call('PUT', '/api/email-queue/settings', { dailyLimit: 9, version: saved.version });
+    assert.equal(unchanged.status, 200);
+    const forecast = await call('GET', '/api/email-queue/forecast');
+    assert.equal(forecast.bySender[ORIN_FROM].dailyLimit, 9);
+    assert.equal(forecast.bySender[COLD_FROM].dailyLimit, 1);
   });
 });
 

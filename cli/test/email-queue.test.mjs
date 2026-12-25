@@ -19,7 +19,7 @@ const item = (fields = {}) => ({
 });
 const pacing = {
   today: "2026-12-04", dailyLimit: 10, timezone: "Europe/Berlin", sendHourBerlin: 9,
-  firstSendDate: "2026-12-05", subsequentSendDates: ["2026-12-06"], days: [],
+  firstSendDate: "2026-12-05", subsequentSendDates: ["2026-12-06"], days: [], bySender: {},
 };
 
 test("email-queue list sends the filters and reads the pacing", async () => {
@@ -87,6 +87,22 @@ test("email-queue review and approve carry the token for the revision that was s
   await assert.rejects(() => outbox.approve({ _: [ID], json: true }, io), /--token/);
 });
 
+test("email-queue create --from submits the selected sender and show prints it", async () => {
+  const from = "alexey@datatalksclub.com";
+  const calls = fakePortal({
+    "POST /api/email-queue/items": ({ body }) => ({ item: item(body.content), created: true }),
+    [route("GET")]: { item: item({ from }), revisions: [] },
+  });
+  const args = parseArgs(["--key", "from-sender-1", "--from", from, "--to", "sam@example.com",
+    "--subject", "Test sender", "--text", "Test body", "--json"]);
+  const created = await outbox.create(args, io);
+  assert.equal(calls[0].body.content.from, from);
+  assert.equal(created.item.from, from);
+  const lines = [];
+  await outbox.show({ _: [ID] }, { print: (line) => lines.push(line) });
+  assert.match(lines.join("\n"), /^from:\s+alexey@datatalksclub\.com$/m);
+});
+
 test("email-queue item actions name the revision they were seen at", async () => {
   const calls = fakePortal({
     [route("GET")]: { item: item(), revisions: [] },
@@ -121,7 +137,7 @@ test("email-queue batch, import, drain and settings send the documented bodies",
     "POST /api/email-queue/drain": ({ body }) => ({
       dryRun: body.dryRun === true, claimed: 0, sent: 0, failed: 0, unknown: 0, blocked: 0, capReached: false, remainingToday: 10, wouldSend: [], backlogTask: null,
     }),
-    "GET /api/email-queue/settings": { dailyLimit: 10, version: 3, timezone: "Europe/Berlin", sendHourBerlin: 9 },
+    "GET /api/email-queue/settings": { dailyLimit: 10, senderDailyLimits: { "alexey@datatalksclub.com": 2 }, version: 3, timezone: "Europe/Berlin", sendHourBerlin: 9 },
     "PUT /api/email-queue/settings": ({ body }) => ({ ...body, timezone: "Europe/Berlin", sendHourBerlin: 9 }),
     "GET /api/email-queue/forecast": pacing,
     "GET /api/email-queue/backlog-task": { backlogTask: null },
@@ -145,6 +161,9 @@ test("email-queue batch, import, drain and settings send the documented bodies",
   assert.equal((await outbox.commands.settings({ _: [], dailyLimit: "12", json: true }, io)).dailyLimit, 12);
   assert.deepEqual(calls[6].body, { dailyLimit: 12, version: 3 }, "the settings version is read when --version is omitted");
   await assert.rejects(() => outbox.commands.settings({ _: [], dailyLimit: "0", json: true }, io), /1 to 100/);
+  const senderDailyLimits = { "alexey@datatalksclub.com": 1 };
+  await outbox.commands.settings({ _: [], senderDailyLimits: JSON.stringify(senderDailyLimits), json: true }, io);
+  assert.deepEqual(calls[8].body, { dailyLimit: 10, version: 3, senderDailyLimits });
 
   assert.equal((await outbox.commands.forecast({ _: [], json: true }, io)).firstSendDate, "2026-12-05");
   assert.deepEqual((await outbox.commands["backlog-task"]({ _: [], json: true }, io)).backlogTask, null);

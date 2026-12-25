@@ -5,9 +5,9 @@
  *
  * - `ITEM#<id>`: one outbox item, with one immutable row per content revision
  *   under `REV#<id>#<n>`, which keeps the review tokens of that revision.
- * - `DAY#<Berlin date>`: the outreach sends already claimed on that calendar
- *   day. The daily cap is the condition on this one row.
- * - `SETTINGS`: the configured daily limit.
+ * - `DAY#<Berlin date>` for Orin, `SENDER-DAY#<sender>#<Berlin date>` for other
+ *   senders: the cap slots already claimed on that calendar day.
+ * - `SETTINGS`: the configured daily limits.
  *
  * Claiming a send is one transaction: the item moves to `sending` and the day
  * counter grows, or neither happens. Two drains therefore cannot both claim
@@ -21,10 +21,12 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { type TransactionItem } from '../db/plannedWrite';
 import { TABLE_INTAKE } from '../db/tableNames';
 import { transactWrite } from '../db/transactWrite';
+import { OPERATIONS_SENDER, OUTBOX_SENDERS } from '../identity/operatingIdentities';
 import {
   DEFAULT_DAILY_OUTREACH_LIMIT,
   outboxMessageId,
   SEND_LEASE_MS,
+  usesSendCap,
   type EmailQueueItem,
   type EmailQueueRevision,
 } from './model';
@@ -43,7 +45,7 @@ export class EmailQueueConflict extends Error {
 
 const itemKey = (id: string) => ({ PK: PARTITION, SK: `ITEM#${id}` });
 const revisionKey = (id: string, revision: number) => ({ PK: PARTITION, SK: `REV#${id}#${String(revision).padStart(4, '0')}` });
-const dayKey = (day: string) => ({ PK: PARTITION, SK: `DAY#${day}` });
+const dayPrefix = (sender: string) => (sender === OPERATIONS_SENDER ? 'DAY#' : `SENDER-DAY#${sender}#`);
 const SETTINGS_KEY = { PK: PARTITION, SK: 'SETTINGS' };
 
 /** One idempotency key names one item, so a retried create lands on the stored item. */
@@ -220,14 +222,24 @@ export async function updateEmailQueueItem(
   return stored;
 }
 
-/** Cap slots already claimed on the given Berlin days. */
-export async function readCapUsage(client: DynamoDBDocumentClient, days: string[]): Promise<Record<string, number>> {
+/** Cap slots already claimed for a sender from the given Berlin day onward. */
+export async function readCapUsage(client: DynamoDBDocumentClient, sender: string, fromDay: string): Promise<Record<string, number>> {
+  const prefix = dayPrefix(sender);
   const usage: Record<string, number> = {};
-  await Promise.all(days.map(async (day) => {
-    const result = await client.send(new GetCommand({ TableName: TABLE_INTAKE, Key: dayKey(day), ConsistentRead: true }));
-    const used = (result.Item as Record<string, unknown> | undefined)?.used;
-    if (typeof used === 'number') usage[day] = used;
-  }));
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page = await client.send(new QueryCommand({
+      TableName: TABLE_INTAKE,
+      KeyConditionExpression: 'PK = :pk AND SK BETWEEN :from AND :through',
+      ExpressionAttributeValues: { ':pk': PARTITION, ':from': prefix + fromDay, ':through': prefix + '9999-12-31' },
+      ExclusiveStartKey: start,
+      ConsistentRead: true,
+    }));
+    for (const row of page.Items || []) {
+      if (typeof row.used === 'number') usage[String(row.SK).slice(prefix.length)] = row.used;
+    }
+    start = page.LastEvaluatedKey;
+  } while (start);
   return usage;
 }
 
@@ -276,11 +288,11 @@ export async function claimSendSlot(client: DynamoDBDocumentClient, claim: SendS
       },
     },
   };
-  const needsSlot = item.kind === 'outreach' && item.slotDate !== day;
+  const needsSlot = usesSendCap(item) && item.slotDate !== day;
   const dayWrite: TransactionItem = {
     Update: {
       TableName: TABLE_INTAKE,
-      Key: dayKey(day),
+      Key: { PK: PARTITION, SK: dayPrefix(item.content.from) + day },
       UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, updatedAt = :now',
       ConditionExpression: 'attribute_not_exists(#used) OR #used < :limit',
       ExpressionAttributeNames: { '#used': 'used' },
@@ -301,7 +313,16 @@ export async function claimSendSlot(client: DynamoDBDocumentClient, claim: SendS
 
 export interface EmailQueueSettings {
   dailyLimit: number;
+  senderDailyLimits: Record<string, number>;
   version: number;
+}
+
+function senderDailyLimits(overrides: Record<string, unknown> = {}): Record<string, number> {
+  return Object.fromEntries([...OUTBOX_SENDERS].flatMap(([sender, identity]) => {
+    if (identity.defaultDailyLimit === undefined) return [];
+    const override = overrides[sender];
+    return [[sender, typeof override === 'number' ? override : identity.defaultDailyLimit]];
+  }));
 }
 
 export async function getEmailQueueSettings(client: DynamoDBDocumentClient): Promise<EmailQueueSettings> {
@@ -309,23 +330,25 @@ export async function getEmailQueueSettings(client: DynamoDBDocumentClient): Pro
   const row = result.Item as Record<string, unknown> | undefined;
   return {
     dailyLimit: typeof row?.dailyLimit === 'number' ? row.dailyLimit : DEFAULT_DAILY_OUTREACH_LIMIT,
+    senderDailyLimits: senderDailyLimits(row?.senderDailyLimits as Record<string, unknown> | undefined),
     version: typeof row?.version === 'number' ? row.version : 0,
   };
 }
 
 export async function setEmailQueueSettings(
   client: DynamoDBDocumentClient,
-  input: { dailyLimit: number; expectedVersion: number; updatedBy: string },
+  input: { dailyLimit: number; senderDailyLimits: Record<string, number>; expectedVersion: number; updatedBy: string },
 ): Promise<EmailQueueSettings> {
   await transactWrite(client, [{
     Update: {
       TableName: TABLE_INTAKE,
       Key: SETTINGS_KEY,
-      UpdateExpression: 'SET #limit = :limit, #version = if_not_exists(#version, :zero) + :one, updatedBy = :by, updatedAt = :now',
-      ConditionExpression: 'attribute_not_exists(PK) OR #version = :expected',
+      UpdateExpression: 'SET #limit = :limit, senderDailyLimits = :senderLimits, #version = if_not_exists(#version, :zero) + :one, updatedBy = :by, updatedAt = :now',
+      ConditionExpression: '(attribute_not_exists(PK) AND :expected = :zero) OR #version = :expected',
       ExpressionAttributeNames: { '#limit': 'dailyLimit', '#version': 'version' },
       ExpressionAttributeValues: {
-        ':limit': input.dailyLimit, ':one': 1, ':zero': 0, ':expected': input.expectedVersion, ':by': input.updatedBy, ':now': new Date().toISOString(),
+        ':limit': input.dailyLimit, ':senderLimits': input.senderDailyLimits, ':one': 1, ':zero': 0,
+        ':expected': input.expectedVersion, ':by': input.updatedBy, ':now': new Date().toISOString(),
       },
     },
   }]).catch((error: unknown) => {
@@ -334,7 +357,7 @@ export async function setEmailQueueSettings(
     }
     throw error;
   });
-  return { dailyLimit: input.dailyLimit, version: input.expectedVersion + 1 };
+  return { dailyLimit: input.dailyLimit, senderDailyLimits: senderDailyLimits(input.senderDailyLimits), version: input.expectedVersion + 1 };
 }
 
 /**

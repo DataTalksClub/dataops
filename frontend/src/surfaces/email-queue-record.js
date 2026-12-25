@@ -60,7 +60,7 @@ export function emailStep(item, pacing = {}) {
   const { failure, hold, rejection, changeRequest, reply } = item;
   switch (item.status) {
     case "pending-approval": {
-      const next = nextSend(pacing);
+      const next = nextSend(pacing, item.from);
       return {
         text: "Approve it, or ask for changes",
         meta: next ? `Goes out on the next open day: ${joined([next.label, next.text])}` : "Goes out on the next open day",
@@ -175,7 +175,8 @@ const approvalText = (approval) => (approval?.reviewedBy
 
 function slotsText(item, pacing) {
   if (!item.sendDate || item.dailyRemaining == null) return "";
-  const limit = (pacing.days || []).find((day) => day.date === item.sendDate)?.limit || pacing.dailyLimit;
+  const cap = pacing.bySender?.[item.from] || pacing;
+  const limit = (cap.days || []).find((day) => day.date === item.sendDate)?.limit || cap.dailyLimit;
   return `${item.dailyRemaining} of ${limit || "the day's"} slots left that day`;
 }
 

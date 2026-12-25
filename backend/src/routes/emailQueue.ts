@@ -13,7 +13,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { queryTargetMessages } from '../crmWorkspace/reads';
 import { getTaskConsistent } from '../db/tasks';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
-import { isBlockedRecipient, OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
+import { isBlockedRecipient, OPERATIONS_SENDER, OUTBOX_SENDERS, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
 import { ATTACHMENT_FORBIDDEN, resolveAttachments, type AttachmentOutcome } from '../emailQueue/attachments';
 import { OUTBOX_BACKLOG_TASK_ID, syncOutboxBacklogTask } from '../emailQueue/backlogTask';
 import { drainEmailQueue, outboxPlan, preSendProblem } from '../emailQueue/drain';
@@ -26,6 +26,7 @@ import {
   OPAQUE_ID_PATTERN,
   OUTBOX_SEND_HOUR_BERLIN,
   pacingView,
+  usesSendCap,
   STATUS_GROUPS,
   validateEmailContent,
   validateLinks,
@@ -52,6 +53,7 @@ import {
   putEmailQueueItem,
   setEmailQueueSettings,
   updateEmailQueueItem,
+  type EmailQueueSettings,
 } from '../emailQueue/repository';
 import { GovernedTemplateError, htmlFromText, renderGovernedTemplate } from '../emailQueue/rendering';
 import { noStoreJson, parseJsonObjectEventOrEmpty } from '../http';
@@ -59,8 +61,6 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 
 const ID_PATTERN = /^eq-[a-f0-9]{24}$/;
 const ROOT = '/api/email-queue';
-/** The mailbox the sender is bound to; every outbox identity is this one. */
-export const OUTBOX_SENDER_IDENTITY = OPERATIONS_SENDER;
 /** The one account whose approval releases custom (non-template) mail. */
 export const CUSTOM_APPROVER_EMAIL = OWNER_WORK_EMAIL;
 /** Who approved a governed email: the active template itself. */
@@ -83,7 +83,7 @@ const governedFailure = (error: GovernedTemplateError): LambdaResponse => {
 };
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const validateAgainstSender = (input: Record<string, unknown>): ValidatedEnvelope | string =>
-  validateEmailContent(input, { senderIdentity: OUTBOX_SENDER_IDENTITY, blocked: isBlockedRecipient });
+  validateEmailContent(input, { senderIdentity: OPERATIONS_SENDER, blocked: isBlockedRecipient });
 const attachmentRefusal = (outcome: Extract<AttachmentOutcome<unknown>, { ok: false }>): LambdaResponse =>
   fail(outcome.code === ATTACHMENT_FORBIDDEN ? 403 : 422, outcome.code, outcome.message);
 /** A request's content with its attachments resolved to the stored files they name, or the refusal. */
@@ -149,7 +149,9 @@ export function publicItem(item: EmailQueueItem, plan: Map<string, PlannedSend>,
     ...(item.classification ? { classification: item.classification } : {}),
     ...(item.importSource ? { importSource: item.importSource } : {}),
     sendDate: waiting && planned ? planned.sendDate : '',
-    dailyRemaining: waiting && planned && pacing ? pacing.days.find((day) => day.date === planned.sendDate)?.remaining ?? null : null,
+    dailyRemaining: waiting && planned && usesSendCap(item)
+      ? pacing?.bySender[item.content.from]?.days.find((day) => day.date === planned.sendDate)?.remaining ?? null
+      : null,
     rollovers: waiting && planned ? planned.rollovers : 0,
     position: waiting && planned ? planned.position : null,
     approval: item.approval || null,
@@ -195,8 +197,8 @@ async function backlogTaskView(client: DynamoDBDocumentClient) {
 
 /** The queue, its Berlin pacing and the backlog Task; filters apply to the items only. */
 export async function emailQueueView(client: DynamoDBDocumentClient, now: Date, filter: { status?: string; tag?: string; basis?: string; q?: string; campaignId?: string } = {}) {
-  const { items, plan, dailyLimit, usage } = await outboxPlan(client, now);
-  const pacing = pacingView(plan, usage, { now, dailyLimit });
+  const { items, plan, caps } = await outboxPlan(client, now);
+  const pacing = pacingView(plan, { now, caps });
   const replies = await repliesByItem(client, items);
   const projected = items.map((item) => publicItem(item, plan, pacing, replies.get(item.id)));
   const counts: Record<EmailQueueStatusGroup, number> = { review: 0, scheduled: 0, sent: 0, problem: 0, all: projected.length };
@@ -557,6 +559,7 @@ async function newRevision(
         hold: undefined,
         failure: undefined,
         nextAttemptAt: undefined,
+        ...(next.content.from !== item.content.from ? { slotDate: undefined } : {}),
         newRevision: revisionRow,
       },
       history: [{ at: now, action: next.action, by: actor.id, revision, ...(next.note ? { note: next.note } : {}) }],
@@ -650,7 +653,7 @@ async function rerenderItem(client: DynamoDBDocumentClient, actor: VerifiedActor
   });
 }
 
-const settingsView = (settings: { dailyLimit: number; version: number }) => ({
+const settingsView = (settings: EmailQueueSettings) => ({
   ...settings, timezone: 'Europe/Berlin', sendHourBerlin: OUTBOX_SEND_HOUR_BERLIN,
 });
 
@@ -705,8 +708,22 @@ export async function handleEmailQueueRoutes(
     if (!Number.isInteger(dailyLimit) || dailyLimit < MIN_DAILY_OUTREACH_LIMIT || dailyLimit > MAX_DAILY_OUTREACH_LIMIT) {
       return fail(400, 'invalid_request', `dailyLimit must be a whole number from ${MIN_DAILY_OUTREACH_LIMIT} to ${MAX_DAILY_OUTREACH_LIMIT}`);
     }
+    const overrides = body.senderDailyLimits;
+    if (overrides !== undefined && (!isRecord(overrides) || Object.entries(overrides).some(([sender, limit]) => (
+      OUTBOX_SENDERS.get(sender)?.defaultDailyLimit === undefined
+      || typeof limit !== 'number' || !Number.isInteger(limit)
+      || limit < MIN_DAILY_OUTREACH_LIMIT || limit > MAX_DAILY_OUTREACH_LIMIT
+    )))) {
+      return fail(400, 'invalid_request', `senderDailyLimits must map senders with separate caps to whole numbers from ${MIN_DAILY_OUTREACH_LIMIT} to ${MAX_DAILY_OUTREACH_LIMIT}`);
+    }
+    if (!Number.isInteger(body.version) || Number(body.version) < 0) {
+      return fail(400, 'invalid_request', 'version must be a non-negative whole number');
+    }
+    const senderDailyLimits = overrides === undefined
+      ? (await getEmailQueueSettings(client)).senderDailyLimits
+      : overrides as Record<string, number>;
     try {
-      return json(200, settingsView(await setEmailQueueSettings(client, { dailyLimit, expectedVersion: Number(body.version), updatedBy: auth.actor.id })));
+      return json(200, settingsView(await setEmailQueueSettings(client, { dailyLimit, senderDailyLimits, expectedVersion: Number(body.version), updatedBy: auth.actor.id })));
     } catch (error) {
       return conflict(error, null);
     }

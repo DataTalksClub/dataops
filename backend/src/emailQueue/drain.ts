@@ -18,17 +18,15 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { queryTargetMessages } from '../crmWorkspace/reads';
 import { getCrmRecord } from '../db/sponsorCrm';
 import { getTaskConsistent, updateTask } from '../db/tasks';
-import { isBlockedRecipient, OPERATIONS_SENDER } from '../identity/operatingIdentities';
+import { isBlockedRecipient, OPERATIONS_SENDER, OUTBOX_SENDERS } from '../identity/operatingIdentities';
 import { handleSponsorCrmRoutes } from '../routes/sponsorCrm';
 import { getCurrentConfig } from '../sponsorCommunications/repositoryConfig';
 import { getSponsorItem } from '../sponsorCommunications/repository';
 import { suppressionKey } from '../sponsorCommunications/core';
 import { loadHmacKeyring } from '../sponsorCommunications/secrets';
 import {
-  DEFAULT_ORIN_GMAIL_CONNECTION_ID,
   deliverRenderedEmail,
   lookupGmailMessageById,
-  SPONSOR_DOC_EMAIL_FROM,
   UNKNOWN_GMAIL_RESULT_REASONS,
 } from '../sponsorDocs/emailDelivery';
 import type { LambdaEvent } from '../types';
@@ -43,8 +41,9 @@ import {
   SENDABLE_STATUSES,
   SEND_LEASE_MS,
   berlinDay,
+  usesSendCap,
   type EmailQueueItem,
-  type PlannedSend,
+  type SenderCap,
 } from './model';
 import {
   claimSendSlot,
@@ -78,9 +77,10 @@ export interface DrainResult {
   failed: number;
   unknown: number;
   blocked: number;
-  /** The outreach cap for today is used up; the rest rolls to a later Berlin day. */
+  /** A sender's cap is holding some mail for a later Berlin day. */
   capReached: boolean;
   remainingToday: number;
+  remainingTodayBySender: Record<string, number>;
   wouldSend: { id: string; sendDate: string }[];
   backlogTask: { taskId: string; status: string; date: string; description: string } | null;
 }
@@ -101,8 +101,8 @@ export async function preSendProblem(client: DynamoDBDocumentClient, item: Email
   const { content } = item;
   const missing = await missingAttachment(client, item);
   if (missing) return missing;
-  if (content.from !== SPONSOR_DOC_EMAIL_FROM) {
-    return { code: 'unsupported_sender_identity', message: `Email can only be sent from ${SPONSOR_DOC_EMAIL_FROM}; no email was sent.` };
+  if (!OUTBOX_SENDERS.has(content.from)) {
+    return { code: 'unsupported_sender_identity', message: `${content.from} is not a registered email outbox sender; no email was sent.` };
   }
   const addresses = [...content.recipients.map((recipient) => recipient.email), ...content.cc, ...content.bcc];
   const blocked = addresses.find((address) => isBlockedRecipient(address));
@@ -298,7 +298,10 @@ async function reconcileUnknown(
     await mark(client, item, 'unknown', { status: 'scheduled' }, 'reconciled', 'No send was in flight; returned to the queue', 'system:email-outbox');
     return;
   }
-  const lookup = await lookupGmailMessageById({ messageId, connectionId: item.content.from === SPONSOR_DOC_EMAIL_FROM ? DEFAULT_ORIN_GMAIL_CONNECTION_ID : null });
+  const sender = OUTBOX_SENDERS.get(item.content.from);
+  const lookup = sender
+    ? await lookupGmailMessageById({ messageId, outboxSender: sender })
+    : { state: 'unknown' as const, reason: `${item.content.from} is not a registered email outbox sender` };
   if (lookup.state === 'found') {
     counts.sent += 1;
     await settleSent(client, item, 'unknown', lookup.messageId, lookup.threadId || item.content.threadId, item.attempt?.claimedAt || now.toISOString(), 'reconciled-sent');
@@ -325,6 +328,8 @@ async function sendOne(
   counts: DrainResult,
 ): Promise<void> {
   const { content } = item;
+  const sender = OUTBOX_SENDERS.get(content.from);
+  if (!sender) throw new Error(`${content.from} is not a registered email outbox sender`);
   const messageId = item.attempt!.messageId;
   // The attachments are read and checked against the approved references before Gmail is asked for anything.
   const attachments = await loadAttachments(client, item);
@@ -349,7 +354,7 @@ async function sendOne(
     ...(content.replyTo ? { replyTo: content.replyTo } : {}),
     ...(attachments.value.length ? { attachments: attachments.value } : {}),
     messageId,
-    connectionId: DEFAULT_ORIN_GMAIL_CONNECTION_ID,
+    outboxSender: { ...sender, from: content.from },
   });
   if (delivery.state === 'sent') {
     counts.sent += 1;
@@ -393,31 +398,30 @@ async function sendOne(
 }
 
 /** The send plan for approved items, from the stored cap counters. */
-export async function outboxPlan(client: DynamoDBDocumentClient, now: Date): Promise<{ items: EmailQueueItem[]; plan: Map<string, PlannedSend>; dailyLimit: number; today: string; usage: Record<string, number> }> {
+export async function outboxPlan(client: DynamoDBDocumentClient, now: Date) {
   const [items, settings] = await Promise.all([listEmailQueueItems(client), getEmailQueueSettings(client)]);
   const today = berlinDay(now);
   const queue = items.flatMap((item) => (item.status === 'scheduled' && item.approvedAt
     ? [{
       id: item.id,
+      from: item.content.from,
       approvedAt: item.approvedAt,
-      paced: item.kind === 'outreach',
-      ...(item.sendAfter ? { sendAfter: item.sendAfter } : {}),
+      paced: usesSendCap(item),
+      sendAfter: item.sendAfter,
+      slotDate: item.slotDate,
     }]
     : []));
-  // Enough days that every waiting item gets one, then read the counters for those days.
-  const horizon = Math.max(7, Math.ceil(queue.length / Math.max(1, settings.dailyLimit)) + 1);
-  const days = Array.from({ length: horizon }, (_, index) => {
-    const date = new Date(`${today}T00:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + index);
-    return date.toISOString().slice(0, 10);
-  });
-  const usage = await readCapUsage(client, days);
+  const limits = { [OPERATIONS_SENDER]: settings.dailyLimit, ...settings.senderDailyLimits };
+  const caps: Record<string, SenderCap> = Object.fromEntries(await Promise.all(
+    Object.entries(limits).map(async ([sender, dailyLimit]) => [
+      sender, { dailyLimit, usage: await readCapUsage(client, sender, today) },
+    ]),
+  ));
   return {
     items,
-    plan: planSchedule(queue, usage, { now, dailyLimit: settings.dailyLimit }),
-    dailyLimit: settings.dailyLimit,
+    plan: planSchedule(queue, { now, caps }),
     today,
-    usage,
+    caps,
   };
 }
 
@@ -427,7 +431,7 @@ export async function drainEmailQueue(client: DynamoDBDocumentClient, options: D
   const limit = Math.max(1, Math.min(options.limit || DEFAULT_DRAIN_LIMIT, 100));
   const result: DrainResult = {
     dryRun: options.dryRun === true, claimed: 0, sent: 0, failed: 0, unknown: 0, blocked: 0, capReached: false,
-    remainingToday: 0, wouldSend: [], backlogTask: null,
+    remainingToday: 0, remainingTodayBySender: {}, wouldSend: [], backlogTask: null,
   };
   if (!options.dryRun) {
     // 1. A claim whose worker died is an unknown result until Gmail is asked.
@@ -447,16 +451,25 @@ export async function drainEmailQueue(client: DynamoDBDocumentClient, options: D
     for (const item of unrecorded) await recordConfirmedSend(client, item);
   }
 
-  const { items, plan, dailyLimit, today, usage } = await outboxPlan(client, now);
-  result.remainingToday = Math.max(0, dailyLimit - (usage[today] || 0));
+  const { items, plan, today, caps } = await outboxPlan(client, now);
+  const recordPacing = (senderCaps: Record<string, SenderCap>) => {
+    result.remainingTodayBySender = Object.fromEntries(Object.entries(senderCaps).map(([sender, cap]) => [
+      sender, Math.max(0, cap.dailyLimit - (cap.usage[today] || 0)),
+    ]));
+    result.remainingToday = result.remainingTodayBySender[OPERATIONS_SENDER];
+    result.capReached ||= items.some((item) => (
+      result.remainingTodayBySender[item.content.from] === 0 && (plan.get(item.id)?.rollovers || 0) > 0
+    ));
+  };
+  recordPacing(caps);
   const due = items
     .filter((item) => item.status === 'scheduled' && plan.has(item.id) && plan.get(item.id)!.scheduledAt <= now.toISOString())
     .sort((a, b) => plan.get(a.id)!.position - plan.get(b.id)!.position);
   result.wouldSend = due.slice(0, limit).map((item) => ({ id: item.id, sendDate: plan.get(item.id)!.sendDate }));
   if (options.dryRun) return result;
 
-  // Ordinary mail is not paced, so it goes first; outreach then takes the day's slots in queue order.
-  const ordered = [...due].sort((a, b) => Number(a.kind !== 'transactional') - Number(b.kind !== 'transactional')
+  // Send uncapped mail first, then claim the day's slots in queue order.
+  const ordered = [...due].sort((a, b) => Number(usesSendCap(a)) - Number(usesSendCap(b))
     || plan.get(a.id)!.position - plan.get(b.id)!.position);
   for (const item of ordered) {
     if (result.claimed >= limit) break;
@@ -470,12 +483,13 @@ export async function drainEmailQueue(client: DynamoDBDocumentClient, options: D
       }, 'blocked', problem.message, 'system:email-outbox').catch(() => undefined);
       continue;
     }
-    const outcome = await claimSendSlot(client, { item, day: plan.get(item.id)!.sendDate, limit: dailyLimit, worker: DRAIN_WORKER, now });
+    const outcome = await claimSendSlot(client, {
+      item, day: today, limit: caps[item.content.from].dailyLimit, worker: DRAIN_WORKER, now,
+    });
     if (outcome === 'changed') continue;
     if (outcome === 'cap_reached') {
-      // Today's budget is gone: no later outreach item can go out today either.
       result.capReached = true;
-      break;
+      continue;
     }
     const claimed = await getEmailQueueItem(client, item.id);
     if (!claimed || claimed.status !== 'sending') continue;
@@ -487,12 +501,8 @@ export async function drainEmailQueue(client: DynamoDBDocumentClient, options: D
       console.error(`email_outbox_send_error: ${item.id}: ${(error as Error)?.message || 'unknown error'}`);
     }
   }
-  result.remainingToday = Math.max(0, dailyLimit - ((await readCapUsage(client, [today]))[today] || 0));
-  // Outreach left for a later Berlin day means today's budget is what held it back.
-  result.capReached = result.remainingToday === 0 && items.some((item) => (
-    item.kind === 'outreach' && item.status === 'scheduled' && plan.has(item.id) && plan.get(item.id)!.sendDate > today
-  ));
   const fresh = await outboxPlan(client, now);
+  recordPacing(fresh.caps);
   result.backlogTask = await syncOutboxBacklogTask(client, { items: fresh.items, plan: fresh.plan, now });
   return result;
 }

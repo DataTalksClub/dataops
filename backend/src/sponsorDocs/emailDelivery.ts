@@ -22,7 +22,13 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { randomUUID } from 'node:crypto';
 
-import { isBlockedRecipient, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
+import {
+  DEFAULT_ORIN_GMAIL_CONNECTION_ID,
+  isBlockedRecipient,
+  OPERATIONS_SENDER,
+  OWNER_WORK_EMAIL,
+  type OutboxSender,
+} from '../identity/operatingIdentities';
 import {
   CREDENTIAL_OPERATOR_HINT,
   DAPIER_AGENT,
@@ -40,10 +46,9 @@ import {
   type SponsorDocTemplateKey,
 } from './templates';
 
-export const SPONSOR_DOC_EMAIL_FROM = 'orin@datatalks.club';
+export const SPONSOR_DOC_EMAIL_FROM = OPERATIONS_SENDER;
 export const SPONSOR_DOC_EMAIL_CC = 'valeriia@datatalks.club';
-/** Orin's Gmail grants live on her Google connection in Dapier (the one that also holds calendar). */
-export const DEFAULT_ORIN_GMAIL_CONNECTION_ID = 'google-calendar-orin';
+export { DEFAULT_ORIN_GMAIL_CONNECTION_ID };
 
 const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
@@ -175,7 +180,7 @@ export function buildRawMimeEmail(input: {
   attachments?: MimeAttachment[];
 }): string {
   const headers: string[] = [
-    `From: Orin <${sanitizeHeaderValue(input.from)}>`,
+    input.from === OPERATIONS_SENDER ? `From: Orin <${OPERATIONS_SENDER}>` : `From: ${sanitizeHeaderValue(input.from)}`,
     `To: ${sanitizeHeaderValue(input.to)}`,
   ];
   const rawCc = input.cc || [];
@@ -300,7 +305,7 @@ export async function resolveSponsorDocRecipient(
   return { recipientName: explicitName };
 }
 
-function summarizeGmailError(status: number, bodyText: string, connectionId: string): string {
+function summarizeGmailError(status: number, bodyText: string, connectionId: string, from: string): string {
   let detail = '';
   try {
     const parsed = JSON.parse(bodyText) as { error?: { message?: unknown; status?: unknown } };
@@ -313,9 +318,8 @@ function summarizeGmailError(status: number, bodyText: string, connectionId: str
   if (status === 403) {
     return (
       `Gmail API returned HTTP 403${detail ? ` (${detail})` : ''}. `
-      + `Dapier connection "${connectionId}" (${SPONSOR_DOC_EMAIL_FROM}) needs the `
-      + `https://www.googleapis.com/auth/gmail.send scope granted and re-consented in Dapier `
-      + `(set DATAOPS_ORIN_GMAIL_CONNECTION_ID to the Dapier connection holding ${SPONSOR_DOC_EMAIL_FROM}).`
+      + `Dapier connection "${connectionId}" (${from}) needs the `
+      + `https://www.googleapis.com/auth/gmail.send scope granted and re-consented in Dapier.`
     );
   }
   return `Gmail API returned HTTP ${status}${detail ? `: ${detail}` : ''}.`;
@@ -377,6 +381,31 @@ async function readGmailThreadHeaders(
   return { subject: /^re:/i.test(first) ? first : `Re: ${first}`, messageId, cc: [...ccSet] };
 }
 
+async function verifyGmailAccount(
+  runFetch: typeof fetch,
+  headers: Record<string, string>,
+  providerAccount?: string,
+): Promise<string> {
+  const account = String(providerAccount || '').trim().toLowerCase();
+  if (account) return account;
+  const request = { method: 'GET', headers, signal: AbortSignal.timeout(10000) };
+  try {
+    const profile = await runFetch(`${GMAIL_API_BASE}/profile`, request).catch(() => null);
+    if (profile?.ok) {
+      const data = (await profile.json()) as { emailAddress?: string };
+      return String(data.emailAddress || '').trim().toLowerCase();
+    }
+    const info = await runFetch(GOOGLE_USERINFO_URL, { ...request, signal: AbortSignal.timeout(10000) });
+    if (info.ok) {
+      const data = (await info.json()) as { email?: string };
+      return String(data.email || '').trim().toLowerCase();
+    }
+  } catch {
+    // The mailbox must be verified before sending or reconciling its messages.
+  }
+  return '';
+}
+
 export async function deliverRenderedEmail(
   client: DynamoDBDocumentClient,
   options: {
@@ -387,6 +416,8 @@ export async function deliverRenderedEmail(
     organizationId?: string | null;
     sponsorName?: string | null;
     connectionId?: string | null;
+    /** The registered sender selected for an approved outbox item. */
+    outboxSender?: OutboxSender & { from: string };
     /** Domain-owned recipients; sponsor content requests keep their default CC. */
     cc?: string[];
     /** Addresses that must be present on the outgoing Cc header; fails pre-send if any cannot be added. */
@@ -409,6 +440,8 @@ export async function deliverRenderedEmail(
     attachments?: MimeAttachment[];
   },
 ): Promise<SponsorDocEmailDelivery> {
+  const from = options.outboxSender?.from ?? SPONSOR_DOC_EMAIL_FROM;
+  const expectedAccount = options.outboxSender?.expectedAccount ?? SPONSOR_DOC_EMAIL_FROM;
   const resolvedRecipient = await resolveSponsorDocRecipient(client, {
     explicitEmail: options.recipientEmail,
     explicitName: options.recipientName,
@@ -421,7 +454,7 @@ export async function deliverRenderedEmail(
   if (explicitTo && (explicitTo.length === 0 || explicitTo.some((addr) => !EMAIL_PATTERN.test(addr)))) {
     return {
       state: 'deferred',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       subject,
       reason: 'invalid_recipient',
       message: 'Every recipient must be a valid email address; no email was sent.',
@@ -432,7 +465,7 @@ export async function deliverRenderedEmail(
   if (toList.some((addr) => isBlockedRecipient(addr))) {
     return {
       state: 'skipped',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
       subject,
       reason: 'blocked_recipient',
@@ -443,14 +476,14 @@ export async function deliverRenderedEmail(
   if (toList.length === 0) {
     return {
       state: 'skipped',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
       subject,
       reason: 'missing_recipient_email',
       message:
         'No sponsor recipient email on the request or CRM contact. '
         + 'Pass recipientEmail (or add an active contact email on the sponsor organization in CRM) '
-        + `to auto-send from ${SPONSOR_DOC_EMAIL_FROM}.`,
+        + `to auto-send from ${from}.`,
     };
   }
 
@@ -458,7 +491,7 @@ export async function deliverRenderedEmail(
   if (!options.taskId?.trim()) {
     return {
       state: 'deferred',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to: resolvedRecipient.to,
       ...(cc.length > 0 ? { cc } : {}),
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -488,7 +521,7 @@ export async function deliverRenderedEmail(
   if (preSendCcProblem) {
     return {
       state: 'deferred',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to,
       subject,
       reason: 'invalid_cc',
@@ -501,12 +534,13 @@ export async function deliverRenderedEmail(
       ? `Invalid Bcc email address: "${addr}"`
       : isBlockedRecipient(addr) ? `Bcc email address is blocked: "${addr}"` : null;
     if (problem) {
-      return { state: 'deferred', from: SPONSOR_DOC_EMAIL_FROM, to, subject, reason: 'invalid_bcc', message: `${problem}; no email was sent.` };
+      return { state: 'deferred', from, to, subject, reason: 'invalid_bcc', message: `${problem}; no email was sent.` };
     }
   }
 
   const explicitConnectionId = (
-    options.connectionId
+    options.outboxSender?.connectionId
+    || options.connectionId
     || emailDeps.connectionId
     || process.env.DATAOPS_ORIN_GMAIL_CONNECTION_ID
     || DEFAULT_ORIN_GMAIL_CONNECTION_ID
@@ -531,7 +565,7 @@ export async function deliverRenderedEmail(
     const base = credentialProblem || `No Dapier broker credential in this environment. ${CREDENTIAL_OPERATOR_HINT}`;
     return {
       state: 'deferred',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to,
       ...(cc.length > 0 ? { cc } : {}),
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -559,7 +593,7 @@ export async function deliverRenderedEmail(
     } catch {
       return {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -574,7 +608,7 @@ export async function deliverRenderedEmail(
       const msg = summarizeDapierGmailTokenProblem(tokenRes.status, connectionId, agent);
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -593,7 +627,7 @@ export async function deliverRenderedEmail(
     } catch {
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -609,7 +643,7 @@ export async function deliverRenderedEmail(
     if (!tokenData.access_token) {
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -627,45 +661,18 @@ export async function deliverRenderedEmail(
       'Content-Type': 'application/json',
     };
 
-    // Verify the Dapier connection's authenticated Google mailbox is orin@datatalks.club.
-    let verifiedAccount = String(tokenData.provider_account_id || '').trim().toLowerCase();
-    if (!verifiedAccount) {
-      try {
-        const profileRes = await runFetch(`${GMAIL_API_BASE}/profile`, {
-          method: 'GET',
-          headers: authHeaders,
-          signal: AbortSignal.timeout(10000),
-        }).catch(() => null);
-        if (profileRes && profileRes.ok) {
-          const profile = (await profileRes.json()) as { emailAddress?: string };
-          verifiedAccount = String(profile.emailAddress || '').trim().toLowerCase();
-        } else {
-          const infoRes = await runFetch(GOOGLE_USERINFO_URL, {
-            method: 'GET',
-            headers: authHeaders,
-            signal: AbortSignal.timeout(10000),
-          }).catch(() => null);
-          if (infoRes && infoRes.ok) {
-            const info = (await infoRes.json()) as { email?: string };
-            verifiedAccount = String(info.email || '').trim().toLowerCase();
-          }
-        }
-      } catch {
-        // Proceed to send call which will surface any transport or permission error.
-      }
-    }
-
-    if (verifiedAccount && verifiedAccount !== SPONSOR_DOC_EMAIL_FROM) {
+    const verifiedAccount = await verifyGmailAccount(runFetch, authHeaders, tokenData.provider_account_id);
+    if (verifiedAccount && verifiedAccount !== expectedAccount) {
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
         subject,
         connectionId,
         reason: 'wrong_sender_identity',
-        message: `Sponsor form emails must be sent from ${SPONSOR_DOC_EMAIL_FROM}, but Dapier connection "${connectionId}" is bound to "${verifiedAccount}".`,
+        message: `The expected Gmail account is ${expectedAccount}, but Dapier connection "${connectionId}" is bound to "${verifiedAccount}".`,
       };
       if (!preferredDeferred) preferredDeferred = failure;
       continue;
@@ -674,14 +681,14 @@ export async function deliverRenderedEmail(
     if (!verifiedAccount) {
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
         subject,
         connectionId,
         reason: 'sender_identity_unverified',
-        message: `DataOps could not verify that Dapier connection "${connectionId}" belongs to ${SPONSOR_DOC_EMAIL_FROM}; no email was sent.`,
+        message: `DataOps could not verify that Dapier connection "${connectionId}" belongs to ${expectedAccount}; no email was sent.`,
       };
       if (!preferredDeferred) preferredDeferred = failure;
       continue;
@@ -695,13 +702,13 @@ export async function deliverRenderedEmail(
       if (!thread) {
         return {
           state: 'deferred',
-          from: SPONSOR_DOC_EMAIL_FROM,
+          from,
           to,
           ...(cc.length > 0 ? { cc } : {}),
           subject,
           connectionId,
           reason: 'thread_not_found',
-          message: `Gmail thread ${options.threadId} could not be read from ${SPONSOR_DOC_EMAIL_FROM}; no email was sent.`,
+          message: `Gmail thread ${options.threadId} could not be read from ${from}; no email was sent.`,
         };
       }
       replySubject = options.exactSubject ? subject : thread.subject;
@@ -720,7 +727,7 @@ export async function deliverRenderedEmail(
       if (threadCcProblem) {
         return {
           state: 'deferred',
-          from: SPONSOR_DOC_EMAIL_FROM,
+          from,
           to,
           subject: replySubject,
           connectionId,
@@ -730,7 +737,7 @@ export async function deliverRenderedEmail(
       }
     }
     const raw = buildRawMimeEmail({
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to,
       cc: effectiveCc,
       subject: replySubject,
@@ -754,7 +761,7 @@ export async function deliverRenderedEmail(
     } catch {
       return {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -767,10 +774,10 @@ export async function deliverRenderedEmail(
 
     if (!sendRes.ok) {
       const errText = await sendRes.text().catch(() => '');
-      const msg = summarizeGmailError(sendRes.status, errText, connectionId);
+      const msg = summarizeGmailError(sendRes.status, errText, connectionId, from);
       const failure: SponsorDocEmailDelivery = {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -795,7 +802,7 @@ export async function deliverRenderedEmail(
     if (!sentPayload.id) {
       return {
         state: 'deferred',
-        from: SPONSOR_DOC_EMAIL_FROM,
+        from,
         to,
         ...(cc.length > 0 ? { cc } : {}),
         ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -808,7 +815,7 @@ export async function deliverRenderedEmail(
 
     return {
       state: 'sent',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to,
       ...(effectiveCc.length > 0 ? { cc: effectiveCc } : {}),
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -823,7 +830,7 @@ export async function deliverRenderedEmail(
   return (
     preferredDeferred || {
       state: 'deferred',
-      from: SPONSOR_DOC_EMAIL_FROM,
+      from,
       to,
       ...(cc.length > 0 ? { cc } : {}),
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
@@ -989,16 +996,15 @@ export type GmailMessageLookup =
  * retried yet.
  */
 export async function lookupGmailMessageById(
-  options: { messageId: string; connectionId?: string | null },
+  options: { messageId: string; outboxSender?: Pick<OutboxSender, 'connectionId' | 'expectedAccount'> },
 ): Promise<GmailMessageLookup> {
   const messageId = sanitizeHeaderValue(options.messageId);
   if (!messageId) return { state: 'unknown', reason: 'missing_message_id' };
-  const connectionId = (
-    options.connectionId
-    || emailDeps.connectionId
-    || process.env.DATAOPS_ORIN_GMAIL_CONNECTION_ID
+  const { outboxSender } = options;
+  const connectionId = outboxSender?.connectionId ?? (
+    (emailDeps.connectionId || process.env.DATAOPS_ORIN_GMAIL_CONNECTION_ID || DEFAULT_ORIN_GMAIL_CONNECTION_ID).trim()
     || DEFAULT_ORIN_GMAIL_CONNECTION_ID
-  ).trim() || DEFAULT_ORIN_GMAIL_CONNECTION_ID;
+  );
   const brokerUrl = (emailDeps.brokerUrl || process.env.DAPIER_BASE_URL || DAPIER_BASE_URL).replace(/\/$/, '');
   const runFetch = emailDeps.fetchImpl || fetch;
 
@@ -1017,15 +1023,28 @@ export async function lookupGmailMessageById(
   } catch {
     return { state: 'unknown', reason: 'dapier_unreachable' };
   }
-  if (!tokenRes.ok) return { state: 'unknown', reason: `dapier_token_http_${tokenRes.status}` };
-  const tokenData = (await tokenRes.json().catch(() => null)) as { access_token?: string } | null;
+  if (!tokenRes.ok) {
+    const reason = outboxSender
+      ? summarizeDapierGmailTokenProblem(tokenRes.status, connectionId, emailDeps.agent || DAPIER_AGENT)
+      : `dapier_token_http_${tokenRes.status}`;
+    return { state: 'unknown', reason };
+  }
+  const tokenData = (await tokenRes.json().catch(() => null)) as { access_token?: string; provider_account_id?: string } | null;
   if (!tokenData?.access_token) return { state: 'unknown', reason: 'empty_access_token' };
+
+  const headers = { Authorization: `Bearer ${tokenData.access_token}` };
+  if (outboxSender) {
+    const account = await verifyGmailAccount(runFetch, headers, tokenData.provider_account_id);
+    if (account !== outboxSender.expectedAccount) {
+      return { state: 'unknown', reason: `Dapier connection "${connectionId}" could not be verified as ${outboxSender.expectedAccount}` };
+    }
+  }
 
   let res: Response;
   try {
     res = await runFetch(`${GMAIL_API_BASE}/messages?q=${encodeURIComponent(`rfc822msgid:${messageId}`)}&maxResults=1`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      headers,
       signal: AbortSignal.timeout(10000),
     });
   } catch {

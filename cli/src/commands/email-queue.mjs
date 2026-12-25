@@ -22,8 +22,8 @@ the owner reviews exactly those, and the send reads the files and refuses any
 that no longer match. An email with attachments always waits for the owner.
 
 Nothing is sent by hand. The scheduled drain sends approved mail once it is
-due, within one global cap of outreach emails per Berlin calendar day, and
-keeps a single Task for the backlog. Ordinary transactional mail is not paced.
+due, with separate caps per sender per Berlin calendar day, and keeps a single
+Task for the backlog. The default sender's cap applies only to outreach.
 
 Reviewing custom email, signed in as the owner account:
   dataops email-queue review <id>             shows the exact copy and a review token
@@ -36,7 +36,7 @@ Usage
       The item and its content revisions.
   dataops email-queue review <id> [--json]
       The exact revision, and the token that approves it for this account.
-  dataops email-queue create --key KEY --to ADDR[,ADDR...] [--kind outreach|transactional]
+  dataops email-queue create --key KEY --to ADDR[,ADDR...] [--from ADDR] [--kind outreach|transactional]
       [--cc ADDR,...] [--bcc ADDR,...] [--reply-to ADDR] [--thread ID] [--tags T1,T2]
       [--campaign ID] [--organization ID] [--contact ID] [--deal ID] [--task ID]
       [--send-after ISO] [--classification NAME] [--attach FILE-ID[=NAME] ...]
@@ -71,9 +71,11 @@ Usage
   dataops email-queue drain [--dry-run] [--limit N] [--json]
       Send what is due now, or only report what would be sent.
   dataops email-queue settings [--json]
-  dataops email-queue settings --daily-limit N [--version N] [--json]
+  dataops email-queue settings [--daily-limit N] [--sender-daily-limits JSON|@file] [--version N] [--json]
+      --sender-daily-limits replaces the overrides for senders with separate caps.
 
-An address is a@b.com or "Name <a@b.com>". Email leaves from orin@datatalks.club only.
+Use a registered address with --from. The default is orin@datatalks.club.
+Recipient addresses can be a@b.com or "Name <a@b.com>".
 
 Examples
   dataops email-queue list --status review --json
@@ -208,7 +210,7 @@ function dayText(pacing) {
   if (!pacing) return "";
   const next = (pacing.subsequentSendDates || []).slice(0, 4).join(", ");
   return [
-    `Today is ${pacing.today} in ${pacing.timezone}; ${pacing.dailyLimit} outreach emails a day, sent from ${String(pacing.sendHourBerlin).padStart(2, "0")}:00.`,
+    `Today is ${pacing.today} in ${pacing.timezone}. Scheduled mail sends from ${String(pacing.sendHourBerlin).padStart(2, "0")}:00.`,
     pacing.firstSendDate
       ? `First send ${pacing.firstSendDate}${next ? `, then ${next}` : ""}.`
       : "Nothing is waiting to be sent.",
@@ -328,6 +330,7 @@ export async function create(args, io) {
   const governed = template !== undefined || args.section !== undefined || args.values !== undefined;
   const content = {};
   envelope(content, args, { withRecipients: true });
+  if (args.from !== undefined) content.from = required(args, "from", "from");
   if (content.recipients === undefined) throw new UsageError("--to is required: one or more email addresses.");
   const attachments = attachmentsFlag(args, "attach");
   if (attachments !== undefined) content.attachments = attachments;
@@ -456,7 +459,8 @@ async function forecast(args, io) {
   const result = await apiFor(args).get(`${ROOT}/forecast`);
   if (!args.json) {
     io.print(dayText(result));
-    table(io, result.days || [], [["DATE", (d) => d.date], ["LIMIT", (d) => d.limit], ["USED", (d) => d.used], ["REMAINING", (d) => d.remaining]], "No send days.");
+    const days = Object.entries(result.bySender).flatMap(([sender, cap]) => cap.days.map((day) => ({ sender, ...day })));
+    table(io, days, [["SENDER", (d) => d.sender], ["DATE", (d) => d.date], ["LIMIT", (d) => d.limit], ["USED", (d) => d.used], ["REMAINING", (d) => d.remaining]], "No send days.");
   }
   return result;
 }
@@ -475,7 +479,11 @@ async function drain(args, io) {
   const result = await apiFor(args).post(`${ROOT}/drain`, { ...(args.dryRun === true ? { dryRun: true } : {}), ...(limit !== undefined ? { limit } : {}) });
   if (!args.json) {
     const head = result.dryRun ? "Would send" : "Sent";
-    io.print(`${head} ${result.dryRun ? result.wouldSend.length : result.sent}; ${result.claimed} claimed, ${result.failed} deferred, ${result.unknown} unknown, ${result.blocked} blocked. ${result.remainingToday} of today's outreach cap left${result.capReached ? "; the cap is reached, the rest rolls to a later day" : ""}.`);
+    io.print(`${head} ${result.dryRun ? result.wouldSend.length : result.sent}; ${result.claimed} claimed, ${result.failed} deferred, ${result.unknown} unknown, ${result.blocked} blocked.`);
+    for (const [sender, remaining] of Object.entries(result.remainingTodayBySender)) {
+      io.print(`${sender} has ${remaining} slots left today.`);
+    }
+    if (result.capReached) io.print("Some items rolled to a later day because their sender reached its cap.");
   }
   return result;
 }
@@ -483,19 +491,27 @@ async function drain(args, io) {
 async function settings(args, io) {
   const api = apiFor(args);
   const limit = optionalString(args, "dailyLimit");
-  if (limit === undefined) {
-    const result = await api.get(`${ROOT}/settings`);
-    if (!args.json) io.print(`Daily outreach limit: ${result.dailyLimit} (version ${result.version}), ${result.timezone} from ${String(result.sendHourBerlin).padStart(2, "0")}:00.`);
-    return result;
+  const senderLimits = jsonFlag(args, "senderDailyLimits");
+  if (limit !== undefined && (!Number.isInteger(Number(limit)) || Number(limit) < 1 || Number(limit) > 100)) {
+    throw new UsageError("--daily-limit must be a whole number from 1 to 100.");
   }
-  const n = Number(limit);
-  if (!Number.isInteger(n) || n < 1 || n > 100) throw new UsageError("--daily-limit must be a whole number from 1 to 100.");
-  const version = optionalString(args, "version");
-  const result = await api.put(`${ROOT}/settings`, {
-    dailyLimit: n,
-    version: version !== undefined ? Number(version) : (await api.get(`${ROOT}/settings`)).version,
-  });
-  if (!args.json) io.print(`Daily outreach limit is now ${result.dailyLimit}.`);
+  if (senderLimits !== undefined && (!senderLimits || typeof senderLimits !== "object" || Array.isArray(senderLimits))) {
+    throw new UsageError("--sender-daily-limits must be a JSON object mapping addresses to limits.");
+  }
+  const url = `${ROOT}/settings`;
+  const version = integer(args.version, "version");
+  const current = limit === undefined || version === undefined ? await api.get(url) : null;
+  const result = limit === undefined && senderLimits === undefined
+    ? current
+    : await api.put(url, {
+      dailyLimit: limit === undefined ? current.dailyLimit : Number(limit),
+      version: version ?? current.version,
+      ...(senderLimits === undefined ? {} : { senderDailyLimits: senderLimits }),
+    });
+  if (!args.json) {
+    io.print(`Default sender outreach limit is ${result.dailyLimit} per day (version ${result.version}).`);
+    for (const [sender, dailyLimit] of Object.entries(result.senderDailyLimits)) io.print(`${sender} can send ${dailyLimit} per day.`);
+  }
   return result;
 }
 

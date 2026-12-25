@@ -9,6 +9,21 @@
 
 /** Mailbox that operational mail is sent from and calendar events are organised by. */
 export const OPERATIONS_SENDER = 'orin@datatalks.club';
+/** Orin's Google connection holds both calendar and Gmail grants. */
+export const DEFAULT_ORIN_GMAIL_CONNECTION_ID = 'google-calendar-orin';
+
+export interface OutboxSender {
+  connectionId: string;
+  expectedAccount: string;
+  /** A separate cap covering all mail from this sender. Orin's cap covers outreach only. */
+  defaultDailyLimit?: number;
+}
+
+const OUTREACH_SENDER = 'alexey@datatalksclub.com';
+export const OUTBOX_SENDERS: ReadonlyMap<string, OutboxSender> = new Map([
+  [OPERATIONS_SENDER, { connectionId: DEFAULT_ORIN_GMAIL_CONNECTION_ID, expectedAccount: OPERATIONS_SENDER }],
+  [OUTREACH_SENDER, { connectionId: 'datatalksclub-com', expectedAccount: OUTREACH_SENDER, defaultDailyLimit: 2 }],
+]);
 
 /** The owner's work address. */
 export const OWNER_WORK_EMAIL = 'alexey@datatalks.club';

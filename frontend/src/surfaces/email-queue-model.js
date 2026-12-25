@@ -153,10 +153,10 @@ export function normalizeQueue(payload) {
       sendHourBerlin: pacing.sendHourBerlin,
       firstSendDate: str(pacing.firstSendDate),
       subsequentSendDates: list(pacing.subsequentSendDates).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d))),
-      days: list(pacing.days).map((d) => ({
-        date: str(d?.date), limit: Number(d?.limit) || 0, used: Number(d?.used) || 0,
-        remaining: Number.isFinite(d?.remaining) ? d.remaining : null,
-      })),
+      days: normalizeDays(pacing.days),
+      bySender: Object.fromEntries(Object.entries(pacing.bySender || {}).map(([sender, cap]) => [
+        sender, { dailyLimit: Number(cap?.dailyLimit) || 0, days: normalizeDays(cap?.days) },
+      ])),
     },
     backlogTask: payload?.backlogTask ? { ...payload.backlogTask } : null,
     // The server counts the whole queue whatever the filter; null until one has loaded.
@@ -164,6 +164,13 @@ export function normalizeQueue(payload) {
       ? Object.fromEntries(STATUS_FILTERS.map(([key]) => [key, Number(payload.counts[key]) || 0]))
       : null,
   };
+}
+
+function normalizeDays(days) {
+  return list(days).map((d) => ({
+    date: str(d?.date), limit: Number(d?.limit) || 0, used: Number(d?.used) || 0,
+    remaining: Number.isFinite(d?.remaining) ? d.remaining : null,
+  }));
 }
 
 const APPROVABLE = new Set(["pending-approval", "changes-requested"]);
@@ -248,14 +255,17 @@ const slots = (remaining, limit) => {
 };
 
 /** The next day with a free slot: { date, label, remaining, limit, text } or null. */
-export function nextSend(pacing = {}) {
-  const days = new Map((pacing.days || []).map((d) => [d.date, d]));
-  const candidates = [pacing.today, pacing.firstSendDate, ...(pacing.subsequentSendDates || [])].filter(Boolean);
+export function nextSend(pacing = {}, sender) {
+  const cap = pacing.bySender?.[sender] || pacing;
+  const days = new Map((cap.days || []).map((d) => [d.date, d]));
+  const candidates = cap !== pacing
+    ? [...days.keys()]
+    : [pacing.today, pacing.firstSendDate, ...(pacing.subsequentSendDates || [])].filter(Boolean);
   for (const date of candidates) {
     const day = days.get(date);
-    const remaining = day ? day.remaining : pacing.dailyLimit;
+    const remaining = day ? day.remaining : cap.dailyLimit;
     if (remaining == null || remaining > 0) {
-      const limit = day ? day.limit : pacing.dailyLimit;
+      const limit = day ? day.limit : cap.dailyLimit;
       const text = slots(remaining, limit);
       return { date, label: dayLabel(date, pacing.today), remaining, limit, text };
     }
@@ -266,6 +276,10 @@ export function nextSend(pacing = {}) {
 /** The headline under the page title: what waits, the daily pace, the next send. */
 export function subtitleText(counts, pacing = {}) {
   const parts = [`${counts?.review || 0} to review`];
+  if (Object.keys(pacing.bySender || {}).length > 1) {
+    if (pacing.firstSendDate) parts.push(`next send ${dayLabel(pacing.firstSendDate, pacing.today)}`);
+    return parts.join(" · ");
+  }
   if (pacing.dailyLimit) parts.push(`up to ${pacing.dailyLimit} a day`);
   const next = nextSend(pacing);
   if (next) parts.push(`next send ${next.label}${next.text ? ` · ${next.text}` : ""}`);
@@ -306,6 +320,17 @@ export function groupByDay(items, pacing = {}) {
       groups.set(key, { key, label, slots: text, items: [] });
     }
     groups.get(key).items.push(item);
+  }
+  if (Object.keys(pacing.bySender || {}).length > 1) {
+    for (const group of groups.values()) {
+      group.slots = group.key && group.key >= today
+        ? [...new Set(group.items.filter((item) => item.dailyRemaining !== null).map((item) => item.from))]
+          .map((sender) => {
+            const day = pacing.bySender[sender]?.days.find((entry) => entry.date === group.key);
+            return day ? `${sender}: ${slots(day.remaining, day.limit)}` : "";
+          }).filter(Boolean).join(" · ")
+        : "";
+    }
   }
   return [...groups.values()];
 }

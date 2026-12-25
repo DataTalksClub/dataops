@@ -7,11 +7,9 @@
  * writes storage; the pacing maths is pure so the queue view and the drain
  * agree on which Berlin day an item goes out.
  *
- * The daily cap is one global budget per Europe/Berlin calendar day for all
- * outreach mail, whichever identity or campaign it belongs to. Ordinary
- * transactional mail is not paced, and other channels (LinkedIn) are not
- * email and never touch this budget.
+ * Each sender has its own budget per Europe/Berlin calendar day.
  */
+import { OPERATIONS_SENDER, OUTBOX_SENDERS } from '../identity/operatingIdentities';
 import { addDays, civilToUtc, todayIn } from '../relativeDates';
 import { digest } from '../sponsorFinance/core';
 
@@ -209,7 +207,7 @@ export interface EmailQueueRevision {
 export interface EmailQueueDay {
   date: string;
   limit: number;
-  /** Cap slots already claimed on this day, by any identity or campaign. */
+  /** Cap slots already claimed by this sender on this day. */
   used: number;
   remaining: number;
 }
@@ -224,6 +222,7 @@ export interface PacingView {
   /** The Berlin days the rest of the backlog spills into, after the first. */
   subsequentSendDates: string[];
   days: EmailQueueDay[];
+  bySender: Record<string, { dailyLimit: number; days: EmailQueueDay[] }>;
 }
 
 export interface PlannedSend {
@@ -235,10 +234,19 @@ export interface PlannedSend {
   rollovers: number;
 }
 
-export interface PacingOptions {
-  now: Date;
+export interface SenderCap {
   dailyLimit: number;
+  usage: Record<string, number>;
+}
+
+interface PacingOptions {
+  now: Date;
+  caps: Record<string, SenderCap>;
   sendHour?: number;
+}
+
+export function usesSendCap(item: EmailQueueItem): boolean {
+  return item.kind === 'outreach' || OUTBOX_SENDERS.get(item.content.from)?.defaultDailyLimit !== undefined;
 }
 
 export const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -300,39 +308,38 @@ export function emailContentHash(content: EmailContent): string {
 
 export interface QueueEntry {
   id: string;
+  from: string;
   approvedAt: string;
   sendAfter?: string;
-  /** False for mail that does not count against the daily cap (ordinary transactional mail). */
-  paced?: boolean;
+  paced: boolean;
+  slotDate?: string;
 }
 
 /**
  * Berlin send days for approved items, in approval order. Each item takes the
  * first day that still has a cap slot and is not before its own lower bound.
- * `usage` is what earlier claims already took, so concurrent viewers and the
+ * Cap usage is what earlier claims already took, so concurrent viewers and the
  * drain all compute the same plan from the same stored counters.
  */
 export function planSchedule(
   queue: QueueEntry[],
-  usage: Record<string, number>,
   pacing: PacingOptions,
 ): Map<string, PlannedSend> {
   const today = berlinDay(pacing.now);
-  const limit = Math.max(MIN_DAILY_OUTREACH_LIMIT, Math.floor(pacing.dailyLimit));
   const hour = pacing.sendHour ?? OUTBOX_SEND_HOUR_BERLIN;
-  const taken: Record<string, number> = { ...usage };
+  const taken = new Map(Object.entries(pacing.caps).map(([sender, cap]) => [sender, { ...cap.usage }]));
   const plan = new Map<string, PlannedSend>();
   const ordered = [...queue].sort((a, b) => a.approvedAt.localeCompare(b.approvedAt) || a.id.localeCompare(b.id));
   for (const [index, entry] of ordered.entries()) {
-    // The first day this item could have gone out: its approval day when that
-    // day's send hour was still ahead, otherwise the next day.
     // The first day this item could go out: today, or the day its lower bound opens.
     const notBefore = entry.sendAfter ? new Date(entry.sendAfter) : pacing.now;
     const base = entry.sendAfter ? maxDay(berlinDay(notBefore), today) : today;
     let day = base;
-    if (entry.paced !== false) {
-      while ((taken[day] || 0) >= limit) day = addDays(day, 1);
-      taken[day] = (taken[day] || 0) + 1;
+    const senderUsage = taken.get(entry.from);
+    if (entry.paced && senderUsage && entry.slotDate !== day) {
+      const limit = pacing.caps[entry.from].dailyLimit;
+      while ((senderUsage[day] || 0) >= limit && entry.slotDate !== day) day = addDays(day, 1);
+      if (entry.slotDate !== day) senderUsage[day] = (senderUsage[day] || 0) + 1;
     }
     const opens = new Date(sendMoment(day, hour));
     plan.set(entry.id, {
@@ -348,28 +355,32 @@ export function planSchedule(
 /** The queue's Berlin delivery dates and the cap table, from a plan and the stored counters. */
 export function pacingView(
   plan: Map<string, PlannedSend>,
-  usage: Record<string, number>,
   pacing: PacingOptions,
 ): PacingView {
   const today = berlinDay(pacing.now);
-  const limit = Math.max(MIN_DAILY_OUTREACH_LIMIT, Math.floor(pacing.dailyLimit));
   const sends = [...plan.values()].sort((a, b) => a.sendDate.localeCompare(b.sendDate));
   const firstSendDate = sends[0]?.sendDate ?? null;
   const subsequent = [...new Set(sends.map((send) => send.sendDate).filter((day) => day !== firstSendDate))];
   const horizon = Math.max(FORECAST_DAYS, firstSendDate ? dayDistance(today, subsequent[subsequent.length - 1] ?? firstSendDate) + 1 : FORECAST_DAYS);
-  const days: EmailQueueDay[] = Array.from({ length: horizon }, (_, offset) => {
-    const date = addDays(today, offset);
-    const used = Math.min(limit, usage[date] || 0);
-    return { date, limit, used, remaining: limit - used };
-  });
+  const bySender = Object.fromEntries(Object.entries(pacing.caps).map(([sender, { dailyLimit, usage }]) => [
+    sender,
+    {
+      dailyLimit,
+      days: Array.from({ length: horizon }, (_, offset) => {
+        const date = addDays(today, offset);
+        const used = usage[date] || 0;
+        return { date, limit: dailyLimit, used, remaining: Math.max(0, dailyLimit - used) };
+      }),
+    },
+  ]));
   return {
     today,
-    dailyLimit: limit,
+    ...bySender[OPERATIONS_SENDER],
     timezone: EMAIL_QUEUE_TIMEZONE,
     sendHourBerlin: OUTBOX_SEND_HOUR_BERLIN,
     firstSendDate,
     subsequentSendDates: subsequent,
-    days,
+    bySender,
   };
 }
 
@@ -422,8 +433,8 @@ function addressList(value: unknown, field: string, max: number, problem: (addre
  * the email.
  */
 export function validateEmailContent(input: EmailContentInput, options: { senderIdentity: string; blocked: (address: string) => boolean }): ValidatedEnvelope | string {
-  const from = normalizeAddress(input.from) || options.senderIdentity;
-  if (from !== options.senderIdentity) return `emails are sent from ${options.senderIdentity} only`;
+  const from = input.from === undefined ? options.senderIdentity : normalizeAddress(input.from);
+  if (!from || !OUTBOX_SENDERS.has(from)) return 'from must be a registered email outbox sender';
   if (input.replyTo !== undefined && input.replyTo !== null && input.replyTo !== '') {
     if (!normalizeAddress(input.replyTo)) return 'replyTo must be a valid email address';
   }
