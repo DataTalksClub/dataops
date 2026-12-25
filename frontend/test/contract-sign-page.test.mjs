@@ -76,7 +76,6 @@ function harness({
   onSign = signedContract,
   initialError = null,
   hash = "",
-  student = null,
   markdown = null,
 } = {}) {
   const state = { contract: initialContract, blocks };
@@ -154,7 +153,6 @@ function harness({
       return {
         contract: state.contract,
         agreementBlocks: state.blocks,
-        student,
         markdown,
         viewer: { role: SIGNER.role, name: SIGNER.name, email: SIGNER.email },
         pendingRole: SIGNER.role,
@@ -370,21 +368,6 @@ test("phone fragment bypasses document loading and only posts a drawing", async 
   assert.deepEqual(page.calls, ["POST /api/contracts/c1/phone-upload"]);
   assert.match(page.root.innerHTML, /Return to the agreement to review and submit your signature/);
 });
-
-test("student form precedes QR and signing controls", async () => {
-  const student = {supported: true, choices: [{option: "Option 1", tuition: "US$100"}]};
-  const page = harness({student});
-  await page.start();
-  assert.match(page.root.innerHTML, /Generate filled PDF/);
-  assert.match(page.root.innerHTML, /<select required name="option"/);
-  assert.doesNotMatch(page.root.innerHTML, /Show QR code|Go to signature|>Download PDF</);
-  const ready = harness({student: {...student, hash: "test-hash"}});
-  await ready.start();
-  assert.match(ready.root.innerHTML, /Open filled PDF/);
-  assert.match(ready.root.innerHTML, /href="#contract-sign-sign-title">Go to signature/);
-  assert.match(ready.root.innerHTML, /Show QR code/);
-});
-
 
 test("markdown template renders its fields inline inside the agreement text", async () => {
   const blocks = [

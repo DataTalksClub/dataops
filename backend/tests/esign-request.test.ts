@@ -450,63 +450,6 @@ describe('esign request', () => {
     assert.equal(await reserveRecovery(client, 'source', 'unknown', new Date(now.getTime() + 901000)), true);
   });
 
-  it('requires consent to the current filled student PDF, with tuition from the document', async () => {
-    const pdf = await PDFDocument.create();
-    const page = pdf.addPage([595, 842]);
-    const regular = pdf.embedStandardFont(StandardFonts.Helvetica);
-    const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
-    let y = 780;
-    function line(text: string, heading = false) {
-      page.drawText(text, { x: 50, y, font: heading ? bold : regular, size: heading ? 12 : 10 });
-      y -= 18;
-    }
-    line('Course: Sample Course ((https://maven.com/example/course))');
-    line('Student Details', true);
-    line('Field: Value');
-    for (const label of ['Name', 'Address', 'Email', 'Project', 'Option', 'Tuition', 'Deadline', 'Company']) {
-      line(label + ': ______________________________');
-    }
-    line('1. Parties and Scope', true);
-    line('Terms of the agreement.');
-    line('3.2. The three Options:', true);
-    line('Option: Upfront tuition: Equity: Advisory');
-    for (const n of [1, 2, 3]) {
-      line('Option ' + n + ': US$' + n + '00: None: No');
-      line('advisory sessions.');
-    }
-    line('3.3. Selected Option', true);
-    line('Student', true);
-    line('Field: Value');
-    line('Signature: ______________________________');
-    const created = data(await createUploadedEsign(client, {
-      filename: 'student.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
-      signers: [{ email: TEST_SIGNER }], send: true,
-    }));
-    const token = new URL(created.link).searchParams.get('token');
-    const base = '/api/contracts/' + created.id;
-    const sign = { token, typedName: 'Test Student', consent: true };
-    const signingPath = base + '/signing?token=' + token;
-    const before = data(await invoke('GET', signingPath));
-    const rendered = JSON.stringify(before.agreementBlocks);
-    assert.doesNotMatch(rendered, /Complete above|Field: Value|\(\(https:\/\/maven/);
-    assert.doesNotMatch(rendered, /"text":"Student Details"/);
-    assert.match(rendered, /https:\/\/maven.com\/example\/course/);
-    assert.deepEqual(before.student.choices.map((choice: any) => choice.option), ['Option 1', 'Option 2', 'Option 3']);
-    const details = { name: sign.typedName, address: 'Example Street', email: TEST_SIGNER, project: 'Test project',
-      option: 'Option 2', tuition: '0', deadline: '2027-01-15', company: 'None' };
-    assert.equal((await invoke('POST', base + '/sign', sign)).statusCode, 409);
-    assert.equal((await invoke('POST', base + '/student-details', { token, details: { ...details, email: 'bad@example.test' } })).statusCode, 400);
-    const result = await invoke('POST', base + '/student-details', { token, details });
-    assert.equal(result.statusCode, 200, result.body);
-    const doc = (await getContract(client, created.id))!.document;
-    assert.equal(doc.review.details.tuition, 'US$200');
-    const reviewed = data(await invoke('GET', signingPath));
-    assert.deepEqual(reviewed.agreementBlocks.find((block: any) => block.type === 'dl').rows[0], ['Full legal name', sign.typedName]);
-    assert.notEqual(doc.sha256, doc.review.sha256);
-    assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: doc.sha256 })).statusCode, 409);
-    assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: data(result).sha256 })).statusCode, 200);
-  });
-
   it('isolates a single-use phone signature and requires separate final consent', async () => {
     const created = data(await createUploadedEsign(client, {
       filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),

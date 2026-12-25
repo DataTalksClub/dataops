@@ -200,20 +200,8 @@ A contract is a YAML document: the format is described in
 [contract-definition.md](contract-definition.md), with three reference files
 in `docs/contract-definitions/` (the bilingual Honorarvertrag, a freelancer
 agreement, the converted student agreement). It declares its own parties,
-elements and sections; nothing is mandatory and the system validates no shape.
+elements and sections. Nothing is mandatory and nothing is checked, neither the
+definition nor the values filled into it.
 It is used directly for a one-off contract (`dataops esign issue`) or saved as
 a reusable template (`template-create`); the format is the same either way.
-Issued contracts are snapshots of their definition and keep working unchanged;
-contracts and templates saved in the earlier Markdown format are converted to
-a definition when they are read (`legacyDefinition.ts`), so they render
-through the same code, and no new contract is written in that format.
-
-### Student agreement review
-
-For the supported eight-blank Student Details template the student completes
-the form before signing. Email follows the invitation. Tuition comes from the
-chosen option in section 3.2 and the student enters the agreed payment deadline.
-The filled PDF is stored separately from the original. Editing details invalidates
-the previous review and phone link. Final consent must match the reviewed PDF
-hash. Check all three options and the deadline before signing. Ask the sender
-for a corrected document if the template is incomplete.
+Issued contracts are snapshots of their definition and keep working unchanged.

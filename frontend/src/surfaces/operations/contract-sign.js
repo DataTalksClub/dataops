@@ -1,6 +1,6 @@
 /**
  * Standalone light document signing page for every e-sign agreement:
- * sponsorship agreements, student agreements and any PDF sent with
+ * sponsorship agreements and any PDF sent with
  * `dataops esign request`. Reached through the emailed unique expiring link
  * (/contracts/:id?token=...). No portal session: the token is the credential
  * and the backend rate-limits failed attempts. Every shown detail comes from
@@ -179,7 +179,6 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token())
   );
 
-  let student = null;
   let recipient = null;
   let markdown = null;
   let ownerSigns = false, ownerApproval = false;
@@ -194,44 +193,12 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   let recipientInkReady = false;
   let stopPhonePolling = () => {};
   const post = (action, payload) => request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
-  const detailsState = () => student || recipient || markdown;
+  const detailsState = () => recipient || markdown;
   const review = () => detailsState()?.hash ? { reviewHash: detailsState().hash } : {};
   const field = (key, label, value, type = 'text', extra = '') =>
     '<label class="contract-sign__field"><span class="dk-label contract-sign__label">' + label + '</span>'
     + '<input class="dk-input contract-sign__input" type="' + type + '" name="' + key + '" required maxlength="160" value="'
     + escapeHtml(value || '') + '" ' + extra + '></label>';
-
-  const studentForm = () => {
-    if (!student.supported) return '<p role="alert">This PDF is missing some student fields or option terms. Please request a corrected copy from ' + mailto + '.</p>';
-    if (student.hash && !editing) return '<section class="contract-sign__form"><h2 class="contract-sign__sign-title">Review your completed agreement</h2>'
-      + '<p>Review the filled PDF, then continue to the signature. You can edit your details before signing.</p>'
-      + '<div class="contract-sign__doc-actions">'
-      + '<a id="open-filled-pdf" class="dk-button dk-button--secondary" target="_blank" rel="noopener noreferrer" href="'
-      + escapeHtml(pdfUrl(false))
-      + '">Open filled PDF</a>'
-      + '<a class="dk-button dk-button--primary" href="#contract-sign-sign-title">Go to signature</a>'
-      + '<button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
-    const d = student.details || {};
-    const choices = student.choices;
-    return '<form id="student-details" class="dk-card contract-sign__sign contract-sign__form">'
-      + '<h2 class="contract-sign__sign-title">Student Details</h2>'
-      + '<p>Fill in your details and select the option from your offer email. Tuition updates when you choose an option.</p>'
-      + '<p>Generate and review the filled PDF, then confirm and sign on this page.</p>'
-      + field('name', 'Full legal name', d.name || (viewer.name?.includes('@') ? '' : viewer.name), 'text', 'autocomplete="name"')
-      + field('address', 'Full address', d.address, 'text', 'autocomplete="street-address"')
-      + field('email', 'Email for this agreement', viewer.email, 'email', 'readonly')
-      + field('project', 'Course project (working title and one-line description)', d.project)
-      + '<label class="contract-sign__field"><span class="dk-label contract-sign__label">Selected option</span>'
-      + '<select required name="option" class="dk-input contract-sign__input">'
-      + (choices.length === 1 ? '' : '<option value="">Choose your offer</option>')
-      + choices.map(c => '<option' + (d.option === c.option ? ' selected' : '') + ' value="' + escapeHtml(c.option) + '">'
-        + escapeHtml(c.option + ' · ' + c.tuition) + '</option>').join('')
-      + '</select></label>'
-      + field('tuition', 'Upfront tuition', d.tuition || (choices.length === 1 ? choices[0].tuition : ''), 'text', 'readonly')
-      + field('deadline', 'Payment deadline from your offer email', d.deadline, 'date')
-      + field('company', 'Existing company (name and country, or “None”)', d.company)
-      + '<p role="alert" class="dk-field-error"></p><button class="dk-button dk-button--primary dk-button--lg" type="submit">Generate filled PDF</button></form>';
-  };
 
   const recipientForm = () => {
     const { details, hash } = recipient;
@@ -265,14 +232,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       form.consent = false;
       render();
     });
-    const details = root.querySelector(student ? '#student-details' : markdown ? '#markdown-details' : '#recipient-details');
+    const details = root.querySelector(markdown ? '#markdown-details' : '#recipient-details');
     if (!details) return;
-    const fields = details.elements;
-    const syncTuition = () => {
-      const choice = student.choices.find(c => c.option === details.querySelector('[name=option]')?.value);
-      details.querySelectorAll('[name=tuition]').forEach(input => { input.value = choice?.tuition || ''; });
-    };
-    if (!markdown) fields.option?.addEventListener('change', syncTuition);
     if (markdown) {
       // A field can appear twice in the document (details section and the
       // signature block); keep every copy of a field in sync while typing.
@@ -292,13 +253,13 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       submit.disabled = true;
       const values = Object.fromEntries(new FormData(details));
       try {
-        const saved = await post(student ? 'student-details' : markdown ? 'markdown-details' : 'recipient-details', { token: token(), details: values });
+        const saved = await post(markdown ? 'markdown-details' : 'recipient-details', { token: token(), details: values });
         detailsState().details = values;
         detailsState().hash = saved.sha256;
         editing = false;
         form = { typedName: values.name, consent: false };
         await load();
-        root.querySelector(student || markdown ? '#open-filled-pdf' : '#contract-sign-doc-title')?.focus();
+        root.querySelector(markdown ? '#open-filled-pdf' : '#contract-sign-doc-title')?.focus();
       } catch (error) {
         details.querySelector('[role=alert]').textContent = error.message || 'Please check your details and try again.';
         submit.disabled = false;
@@ -608,7 +569,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   };
 
   const downloadMenu = () => {
-    const pdf = contract.status !== 'signed' && !student?.supported;
+    const pdf = contract.status !== 'signed';
     if (!pdf && !agreementBlocks.length) return '';
     return '<details class="contract-sign__downloads"><summary>Download</summary>'
       + '<div class="contract-sign__download-links">'
@@ -819,12 +780,11 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<h1 class="contract-sign__title">' + escapeHtml(title) + '</h1>'
       + intro()
       + downloadMenu()
-      + (open && !student && (!recipient || (recipient.hash && !editing)) && (!markdown || (markdown.hash && !editing))
+      + (open && (!recipient || (recipient.hash && !editing)) && (!markdown || (markdown.hash && !editing))
         ? '<p><a href="#contract-sign-sign-title">Go to signature</a></p>' : '')
       + '</header>'
       + (open ? '' : stateBanner())
       + termsCard()
-      + (open && student ? studentForm() : '')
       + (open && recipient && !ownerApproval ? recipientForm() : '')
       + documentSection()
       + (open
@@ -932,7 +892,6 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     try {
       const result = await request(apiBase() + '/signing?token=' + encodeURIComponent(token()));
       contract = result.contract;
-      student = result.student || null;
       recipient = result.recipientDetails || null;
       markdown = result.markdown || null;
       ownerSigns = Boolean(result.ownerSigns);

@@ -612,11 +612,6 @@
   height: auto;
 }
 
-#student-details .contract-sign__input {
-  box-sizing: border-box;
-  width: 100%;
-}
-
 .contract-sign__input[name="address"][rows] {
   height: auto;
   resize: vertical;
