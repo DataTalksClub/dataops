@@ -146,6 +146,8 @@ def load(conn, descriptions, reader, staging_id=None):
                 (source,),
             )
             with conn.cursor(name="verify") as cursor:
+                # Limit round trips through the private migration tunnel.
+                cursor.itersize = 1000
                 cursor.execute(
                     "SELECT pk,sk,item FROM dataops_v1.items WHERE source=%s", (source,)
                 )
