@@ -1533,6 +1533,91 @@ describe('sponsor finance production DynamoDB transactions', () => {
     assert.equal(finalSource.description, body.description);
   });
 
+  it('applies a foreign-currency receipt to a stable EUR invoice using the reviewed EUR credit', async () => {
+    const seeded = await bootstrapPayable('cli-foreign-receipt');
+    const { handleSponsorFinanceRoutes } = await import('../src/routes/sponsorFinance');
+    const { handleSponsorCrmRoutes } = await import('../src/routes/sponsorCrm');
+    const cli = await import(String('../../cli/src/commands/sponsors.mjs'));
+    const originalFetch = globalThis.fetch, originalToken = process.env.DATAOPS_TOKEN;
+    process.env.DATAOPS_TOKEN = 'synthetic-local-test';
+    const dealPath = `/api/sponsor-crm/deals/${seeded.dealId}`;
+    const financePath = `${dealPath}/finance`;
+    const request = async (path: string, method = 'GET', incomingHeaders?: HeadersInit, body = '') => {
+      const headers = { ...Object.fromEntries(new Headers(incomingHeaders)), 'x-user-id': adminId };
+      const event = { headers, body };
+      const response = path === dealPath
+        ? await handleSponsorCrmRoutes(path, method, event, client)
+        : await handleSponsorFinanceRoutes(path, method, event, client);
+      return new Response(response!.body, { status: response!.statusCode });
+    };
+    globalThis.fetch = (url, options) => request(new URL(String(url)).pathname.replace(/^\/work/, ''),
+      options?.method, options?.headers, String(options?.body || ''));
+    const get = async (path: string) => {
+      const response = await request(path);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const receipt = { receivedOn: '2026-10-01', amount: '110', currency: 'USD', invoiceAmountEur: '100',
+      reference: 'synthetic-bank:cli-foreign-receipt', counterparty: 'Synthetic Sponsor' };
+    const args = { _: [seeded.dealId], url: 'https://portal.example.test', data: JSON.stringify(receipt),
+      json: true, idempotencyKey: idem('cli-foreign-receipt') };
+    try {
+      const before = await get(financePath);
+      const history = await get(`${financePath}/history`);
+      assert.equal(before.finance.version, seeded.version);
+      assert.equal(before.paymentState, 'unpaid');
+      assert.equal(before.reconciliationStatus, 'coherent');
+      const preview = await cli.receivePayment(args, {});
+      assert.equal(preview.mode, 'dry-run');
+      assert.equal(preview.receipt.dealVersion, 1);
+      assert.equal(preview.receipt.expectedVersion, seeded.version);
+      assert.deepEqual(await get(financePath), before);
+      assert.deepEqual(await get(`${financePath}/history`), history);
+
+      const applied = await cli.receivePayment({ ...args, apply: true }, {});
+      assert.equal(applied.result.financeVersion, seeded.version + 1);
+      assert.equal(applied.paymentState, 'paid');
+      const after = await get(financePath);
+      assert.equal(after.reconciliationStatus, 'coherent');
+      assert.equal(after.paid, '100');
+      assert.equal(after.outstanding, '0');
+      assert.equal(after.payments.length, 1);
+      assert.equal(after.payments[0].amount, '110');
+      assert.equal(after.payments[0].currency, 'USD');
+      assert.equal(after.payments[0].invoiceAmountEur, '100');
+      const dealAfter = await get(dealPath);
+      assert.equal(dealAfter.finance.paymentState, 'paid');
+      assert.ok(dealAfter.openTasks.some((task: { dependsOn?: string[] }) => task.dependsOn?.includes(after.payments[0].id)));
+      assert.equal((await get(`${financePath}/history`)).items.filter((item: { eventCode: string }) => item.eventCode === 'payment-linked').length, 1);
+      assert.equal(applied.thankYou.status, 'required');
+
+      const { invoiceAmountEur: _credit, ...cashOnly } = receipt;
+      await assert.rejects(() => cli.receivePayment({ ...args, apply: true, data: JSON.stringify({ ...cashOnly, reference: 'synthetic-bank:cli-no-credit' }),
+        idempotencyKey: idem('cli-no-credit') }, {}),
+        { status: 422, message: /invoiceAmountEur/ });
+      assert.deepEqual(await get(financePath), after);
+
+      const sourceId = after.payments[0].id;
+      const conversion = await request(`/api/sponsor-crm/finance/receipts/${sourceId}/conversion`, 'PUT', {},
+        JSON.stringify({ amountEur: '98', rateSource: 'Synthetic bookkeeping rate' }));
+      assert.equal(conversion.status, 200);
+      const valued = await get(financePath);
+      assert.equal(valued.payments[0].amountEur, '98');
+      assert.equal(valued.paid, '100');
+      assert.equal(valued.finance.version, seeded.version + 1);
+
+      const corrected = await cli.correctPayment({ ...args, _: [seeded.dealId, sourceId], apply: true,
+        idempotencyKey: idem('cli-foreign-receipt-correct'), data: JSON.stringify({ ...receipt, invoiceAmountEur: '95' }) }, {});
+      assert.equal(corrected.projection.paymentState, 'partially-paid');
+      assert.equal(corrected.projection.outstanding, '5');
+      assert.equal(corrected.projection.payments[0].amount, '110');
+      assert.equal(corrected.projection.payments[0].amountEur, '98');
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalToken === undefined) delete process.env.DATAOPS_TOKEN; else process.env.DATAOPS_TOKEN = originalToken;
+    }
+  });
+
   it('CLI recovers lost receipt and correction responses after rereading versions without double booking', async () => {
     const seeded = await bootstrapPayable('cli-receipt-retry', '100');
     const { handleSponsorFinanceRoutes } = await import('../src/routes/sponsorFinance');

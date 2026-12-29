@@ -102,6 +102,7 @@ export type FinancePayment = {
   currency: string;
   source: 'ledger' | 'recorded';
   amountEur?: string;
+  invoiceAmountEur?: string;
   category?: string;
   method?: RecordedPayment['method'];
   reference?: string;

@@ -2,7 +2,7 @@ import { BatchGetCommand, GetCommand, type DynamoDBDocumentClient } from '@aws-s
 import { listCrmRecords, listCrmItems } from '../db/sponsorCrm';
 import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from '../db/tableNames';
 import type { Task } from '../types';
-import { berlinDate, displayMoney, financeKey, scaledMoney, sourceKey } from './core';
+import { berlinDate, displayMoney, financeKey, paymentAmountInInvoiceCurrency, scaledMoney, sourceKey } from './core';
 import { settlementBalance, type SettlementAdjustment } from './settlementAdjustment';
 import { financeEnabled } from './repository';
 import { deliveredOn } from './context';
@@ -204,9 +204,9 @@ async function buildLedger(
     const yearPaid: bigint[] = [];
     for (const linkId of state.paymentLinkIds) {
       const source = sources.get(linkId.split('#').at(-1)!);
-      if (!source || source.currency !== state.currency) { coherent = false; continue; }
+      if (!source) { coherent = false; continue; }
       try {
-        const amount = scaledMoney(source.amount);
+        const amount = paymentAmountInInvoiceCurrency(source, state.currency);
         paid += amount;
         const date = String(source.paidDate || source.transactionDate || '');
         paymentDates.push(date);

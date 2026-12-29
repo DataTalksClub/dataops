@@ -59,12 +59,24 @@ export function invoiceIdentity(source: Record<string, unknown>): string {
   });
 }
 
+/** Receipt cash and the amount credited to a EUR invoice can have different currencies. */
+export function paymentAmountInInvoiceCurrency(
+  source: { amount?: unknown; currency?: unknown; sourceType?: unknown; invoiceAmountEur?: unknown },
+  invoiceCurrency: string | undefined,
+): bigint {
+  if (source.currency === invoiceCurrency && source.invoiceAmountEur === undefined) return scaledMoney(source.amount);
+  if (invoiceCurrency === 'EUR' && source.currency !== 'EUR' && source.sourceType === 'sponsor-receipt'
+    && source.invoiceAmountEur !== undefined) return scaledMoney(source.invoiceAmountEur);
+  throw Object.assign(new Error('Receipt currency must match the invoice or specify invoiceAmountEur for a foreign-currency receipt against a EUR invoice'), { statusCode: 422 });
+}
+
 export function paymentIdentity(source: Record<string, unknown>): string {
   scaledMoney(source.amount);
   if (typeof source.id !== 'string' || typeof source.updatedAt !== 'string' || !CURRENCY.test(String(source.currency))) {
     throw new Error('Invalid payment source');
   }
-  return digest({ kind: 'transaction', id: source.id, updatedAt: source.updatedAt, amount: source.amount, currency: source.currency });
+  return digest({ kind: 'transaction', id: source.id, updatedAt: source.updatedAt, amount: source.amount, currency: source.currency,
+    invoiceAmountEur: source.invoiceAmountEur });
 }
 
 export const financeKey = (dealId: string) => `SPONSOR_FINANCE#${dealId}`;

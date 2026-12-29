@@ -299,6 +299,7 @@ export async function handleSponsorFinanceRoutes(
         receivedOn: String(body.receivedOn || ''), amount: String(body.amount || ''),
         currency: String(body.currency || ''), reference: String(body.reference || ''),
         ...(body.amountEur !== undefined ? { amountEur: String(body.amountEur) } : {}),
+        ...(body.invoiceAmountEur !== undefined ? { invoiceAmountEur: String(body.invoiceAmountEur) } : {}),
         ...(body.category !== undefined ? { category: String(body.category) } : {}),
       });
       return json(200, { result, projection: await project() });
@@ -313,6 +314,7 @@ export async function handleSponsorFinanceRoutes(
         currency: String(body.currency || ''), reference: String(body.reference || ''),
         counterparty: String(body.counterparty || ''),
         ...(body.amountEur !== undefined ? { amountEur: String(body.amountEur) } : {}),
+        ...(body.invoiceAmountEur !== undefined ? { invoiceAmountEur: String(body.invoiceAmountEur) } : {}),
         ...(body.category !== undefined ? { category: String(body.category) } : {}),
         ...(body.replacesPaymentId ? { replacesPaymentId: String(body.replacesPaymentId) } : {}),
       });

@@ -26,6 +26,7 @@ import {
   financeKey,
   invoiceIdentity,
   linkKey,
+  paymentAmountInInvoiceCurrency,
   paymentIdentity,
   realDate,
   scaledMoney,
@@ -674,7 +675,7 @@ export async function issueInvoice(
 }
 
 function paidTotal(projection: FinanceProjection): bigint {
-  return projection.payments.filter((item) => item.source === 'ledger').reduce((sum, item) => sum + scaledMoney(item.amount), 0n);
+  return projection.payments.filter((item) => item.source === 'ledger').reduce((sum, item) => sum + scaledMoney(item.invoiceAmountEur ?? item.amount), 0n);
 }
 
 /**
@@ -1033,7 +1034,7 @@ export async function recordPayment(
     !state || state.version !== input.expectedVersion || state.voidedAt || state.invoiceRequirement !== 'required'
     || !state.issuedOn || state.currency !== input.currency || projection.reconciliationStatus !== 'coherent'
     || state.paymentLinkIds.length + state.recordedPaymentIds.length >= PAYMENT_LINK_LIMIT
-    || projection.payments.reduce((sum, item) => sum + scaledMoney(item.amount), 0n) + (state.settlementAdjustment ? scaledMoney(state.settlementAdjustment.amount) : 0n) + scaledMoney(input.amount) > scaledMoney(state.amountDue)
+    || projection.payments.reduce((sum, item) => sum + scaledMoney(item.invoiceAmountEur ?? item.amount), 0n) + (state.settlementAdjustment ? scaledMoney(state.settlementAdjustment.amount) : 0n) + scaledMoney(input.amount) > scaledMoney(state.amountDue)
   ) throw safeConflict();
   const paymentId = digest({ dealId: input.dealId, actorId: input.actorId, idempotencyKey: input.idempotencyKey }).slice(0, 32);
   const id = recordedPaymentKey(input.dealId, paymentId);
@@ -1205,11 +1206,12 @@ export async function receivePayment(
   client: DynamoDBDocumentClient,
   input: {
     actorId: string; dealId: string; dealVersion: number; expectedVersion: number; idempotencyKey: string;
-    receivedOn: string; amount: string; currency: string; reference: string; counterparty: string; amountEur?: string; category?: string;
+    receivedOn: string; amount: string; currency: string; reference: string; counterparty: string; amountEur?: string; invoiceAmountEur?: string; category?: string;
     replacesPaymentId?: string;
   },
 ) {
   try { scaledMoney(input.amount); if (input.amountEur !== undefined) scaledMoney(input.amountEur, true); } catch { throw Object.assign(new Error('Invalid received amount'), { statusCode: 400 }); }
+  if (input.invoiceAmountEur !== undefined) requestMoney(input.invoiceAmountEur);
   if (!boundedText(input.reference, 200)) {
     throw Object.assign(new Error('Receipt reference is required (bank/account + unique transaction ID; maximum 200 characters)'), { statusCode: 400 });
   }
@@ -1239,6 +1241,7 @@ export async function receivePayment(
     description: 'Sponsor payment', statementRef: input.reference.trim(),
     entryType: 'income', category: input.category || '', sourceType: 'sponsor-receipt', sourceKey: input.reference.trim(),
     ...(input.amountEur !== undefined ? { amountEur: input.amountEur } : {}),
+    ...(input.invoiceAmountEur !== undefined ? { invoiceAmountEur: input.invoiceAmountEur } : {}),
     createdAt: now, updatedAt: now,
   };
   return linkPayment(client, {
@@ -1253,11 +1256,12 @@ export async function correctReceipt(
   client: DynamoDBDocumentClient,
   input: {
     actorId: string; dealId: string; dealVersion: number; expectedVersion: number; idempotencyKey: string;
-    sourceId: string; receivedOn: string; amount: string; currency: string; reference: string; amountEur?: string; category?: string;
+    sourceId: string; receivedOn: string; amount: string; currency: string; reference: string; amountEur?: string; invoiceAmountEur?: string; category?: string;
   },
 ) {
   try { scaledMoney(input.amount); if (input.amountEur !== undefined) scaledMoney(input.amountEur, true); }
   catch { throw Object.assign(new Error('Invalid received amount'), { statusCode: 400 }); }
+  if (input.invoiceAmountEur !== undefined) requestMoney(input.invoiceAmountEur);
   if (!OPAQUE.test(input.sourceId) || !realDate(input.receivedOn) || !CURRENCY.test(input.currency)
     || !boundedText(input.reference, 200) || (input.category !== undefined && input.category !== '' && !boundedText(input.category, 300))) throw Object.assign(new Error('Receipt date, amount, currency and evidence reference are required'), { statusCode: 400 });
   const { idempotencyKey: _key, dealVersion: _dealVersion, expectedVersion: _expectedVersion, ...request } = input;
@@ -1270,25 +1274,29 @@ export async function correctReceipt(
   const source = await sourceItem(client, 'transaction', input.sourceId);
   const id = linkKey(input.dealId, 'transaction', input.sourceId);
   if (!state || state.version !== input.expectedVersion || state.voidedAt || !source
-    || !state.paymentLinkIds.includes(id) || input.currency !== state.currency
-    || projection.reconciliationStatus !== 'coherent'
-    || settledTotal(projection) - scaledMoney(source.amount) + scaledMoney(input.amount) > scaledMoney(state.amountDue)) throw safeConflict();
+    || !state.paymentLinkIds.includes(id) || projection.reconciliationStatus !== 'coherent') throw safeConflict();
   if (source.sourceType === 'sponsor-receipt' && input.reference.trim() !== source.statementRef) {
     throw Object.assign(new Error('The bank/account transaction identity is immutable; correct the amount or date using its original reference'), { statusCode: 400 });
   }
   const priorIdentity = paymentIdentity(source), now = nowIso();
-  const updated = { ...source, amount: input.amount, currency: input.currency, paidDate: input.receivedOn, transactionDate: input.receivedOn,
+  const updated: Record<string, unknown> = { ...source, amount: input.amount, currency: input.currency, paidDate: input.receivedOn, transactionDate: input.receivedOn,
     ...(input.category !== undefined ? { category: input.category } : {}),
     statementRef: input.reference.trim(), ...(input.amountEur !== undefined ? { amountEur: input.amountEur } : {}), updatedAt: now };
   if (input.amountEur === undefined && (source.amount !== input.amount || source.currency !== input.currency)) {
     if (input.currency === 'EUR') updated.amountEur = input.amount;
     else delete updated.amountEur;
   }
+  if (input.invoiceAmountEur !== undefined) updated.invoiceAmountEur = input.invoiceAmountEur;
+  else if (input.currency === state.currency) delete updated.invoiceAmountEur;
+  else if (source.amount !== input.amount || source.currency !== input.currency) delete updated.invoiceAmountEur;
+  const previousCredit = paymentAmountInInvoiceCurrency(source, state.currency);
+  const nextCredit = paymentAmountInInvoiceCurrency(updated, state.currency);
+  if (settledTotal(projection) - previousCredit + nextCredit > scaledMoney(state.amountDue)) throw safeConflict();
   const identity = paymentIdentity(updated);
   return executeMutation(client, {
     actorId: input.actorId, operation: 'correct-receipt', dealId: input.dealId, idempotencyKey: input.idempotencyKey,
     request, financeVersion: state.version + 1, recordId: id, sourceId: input.sourceId, linkId: id, eventCode: 'receipt-corrected',
-    details: { before: { amount: source.amount, currency: source.currency, receivedOn: source.paidDate || source.transactionDate, amountEur: source.amountEur || null }, after: { amount: input.amount, currency: input.currency, receivedOn: input.receivedOn, amountEur: updated.amountEur || null }, reference: input.reference },
+    details: { before: { amount: source.amount, currency: source.currency, receivedOn: source.paidDate || source.transactionDate, amountEur: source.amountEur || null, invoiceAmountEur: source.invoiceAmountEur ?? null }, after: { amount: input.amount, currency: input.currency, receivedOn: input.receivedOn, amountEur: updated.amountEur || null, invoiceAmountEur: updated.invoiceAmountEur ?? null }, reference: input.reference },
     transactItems: [adminCheck(input.actorId), dealCheck(input.dealId, input.dealVersion),
       { Put: { TableName: TABLE_BOOKKEEPING, Item: { ...singleton(sourceKey('transaction', input.sourceId)), ...updated },
         ...identityCondition('transaction', source) } },
@@ -1661,20 +1669,21 @@ export async function linkPayment(
   if (
     !state || state.version !== input.expectedVersion || state.voidedAt || !state.issuedOn
     || state.paymentLinkIds.length + state.recordedPaymentIds.length >= PAYMENT_LINK_LIMIT || !source || paymentIdentity(source) !== input.identityToken
-    || source.currency !== state.currency || projection.reconciliationStatus !== 'coherent'
+    || projection.reconciliationStatus !== 'coherent'
   ) throw safeConflict();
+  const invoiceCredit = paymentAmountInInvoiceCurrency(source, state.currency);
   const replaced = input.replacesPaymentId
     ? projection.payments.find((item) => item.source === 'recorded' && item.id === input.replacesPaymentId)
     : undefined;
   if (input.replacesPaymentId && !replaced) throw safeConflict();
   const sourceDate = String(source.paidDate || source.transactionDate || '');
   const lookalike = projection.payments.find((item) => item.source === 'recorded' && item !== replaced
-    && item.amount === String(source.amount) && realDate(sourceDate)
+    && scaledMoney(item.amount) === invoiceCredit && realDate(sourceDate)
     && Math.abs(daysBetween(item.effectiveDate, sourceDate)) <= 14);
   if (lookalike) {
     throw Object.assign(new Error('A recorded payment looks like this bookkeeping row; link it as its replacement'), { statusCode: 409 });
   }
-  if (settledTotal(projection) + scaledMoney(source.amount) > scaledMoney(state.amountDue)) throw safeConflict();
+  if (settledTotal(projection) + invoiceCredit > scaledMoney(state.amountDue)) throw safeConflict();
   const replacedKey = replaced ? recordedPaymentKey(input.dealId, replaced.id) : undefined;
   const nextRecorded = state.recordedPaymentIds.filter((item) => item !== replacedKey);
   const id = linkKey(input.dealId, 'transaction', input.sourceId);
@@ -1962,17 +1971,16 @@ export async function projectFinance(
           ...(identity ? { identityToken: identity } : {}),
         };
       } else if (kind === 'transaction' && source) {
-        if (source.currency !== state.currency) coherent = false;
-        const amount = String(source.amount);
-        try { total += scaledMoney(amount); } catch { coherent = false; }
+        try { total += paymentAmountInInvoiceCurrency(source, state.currency); } catch { coherent = false; }
         payments.push({
           id: String(source.id),
           effectiveDate: String(source.paidDate || source.transactionDate),
-          amount,
+          amount: String(source.amount),
           currency: String(source.currency),
           source: 'ledger',
           ...(source.statementRef ? { reference: String(source.statementRef) } : {}),
           ...(source.amountEur !== undefined ? { amountEur: String(source.amountEur) } : {}),
+          ...(source.invoiceAmountEur !== undefined ? { invoiceAmountEur: String(source.invoiceAmountEur) } : {}),
           ...(source.category !== undefined ? { category: String(source.category) } : {}),
         });
       }
