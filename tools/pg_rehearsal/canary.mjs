@@ -24,7 +24,7 @@ function version(task) {
   return task.version;
 }
 
-function loopbackOrigin(value) {
+export function loopbackOrigin(value) {
   requireCheck(typeof value === 'string' && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value), 'An explicit IPv4 loopback HTTP origin is required');
   requireCheck(Number(value.split(':').at(-1)) <= 65535, 'Invalid loopback port');
   return value;

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
-import { ENVIRONMENT_HEADER, FILE_NAME, FILE_TEXT, FIXTURE_PREFIX, ROOM_HEADER, runCanary } from './canary.mjs';
+import { ENVIRONMENT_HEADER, FILE_NAME, FILE_TEXT, FIXTURE_PREFIX, ROOM_HEADER, loopbackOrigin, runCanary } from './canary.mjs';
 import type { LambdaResponse } from '../../backend/src/types';
 
 const storage = process.env.DATAOPS_CANARY_STORAGE ?? 'dynalite';
@@ -15,16 +15,30 @@ assert(['dynalite', 'pg'].includes(storage), 'DATAOPS_CANARY_STORAGE must be dyn
 assert(!process.env.NODE_USE_ENV_PROXY && !process.env.NODE_OPTIONS?.includes('--use-env-proxy')
   && !process.execArgv.includes('--use-env-proxy'), 'Disable Node environment proxies for the canary');
 
-async function listen(t: TestContext, listener: RequestListener): Promise<Server> {
+function privateIngress(env: NodeJS.ProcessEnv) {
+  const { DATAOPS_CANARY_API_PORT: apiPort, DATAOPS_CANARY_MCP_PORT: mcpPort,
+    DATAOPS_CANARY_API_PROXY_ORIGIN: apiProxy, DATAOPS_CANARY_MCP_PROXY_ORIGIN: mcpProxy } = env;
+  const settings = [apiPort, mcpPort, apiProxy, mcpProxy];
+  if (settings.every((value) => value === undefined)) return;
+  assert(storage === 'pg', 'Private ingress requires DATAOPS_CANARY_STORAGE=pg');
+  assert(apiPort && mcpPort && apiProxy && mcpProxy, 'Private ingress requires both fixture ports and both proxy origins');
+  const origins = [`http://127.0.0.1:${apiPort}`, `http://127.0.0.1:${mcpPort}`, apiProxy, mcpProxy].map(loopbackOrigin);
+  assert.equal(new Set(origins).size, 4, 'Private ingress requires four distinct loopback ports');
+  return { apiPort: Number(apiPort), mcpPort: Number(mcpPort), apiOrigin: apiProxy, mcpOrigin: mcpProxy };
+}
+
+const ingress = privateIngress(process.env);
+
+async function listen(t: TestContext, listener: RequestListener, port = 0): Promise<Server> {
   const server = createServer(listener);
+  await new Promise<void>((done, fail) => {
+    server.once('error', fail);
+    server.listen(port, '127.0.0.1', done);
+  });
   t.after(() => new Promise<void>((done, fail) => {
     server.close((error) => error ? fail(error) : done());
     server.closeAllConnections();
   }));
-  await new Promise<void>((done, fail) => {
-    server.once('error', fail);
-    server.listen(0, '127.0.0.1', done);
-  });
   return server;
 }
 
@@ -80,7 +94,7 @@ test('staging guard rejects external origins, absent attestation and an unrelate
   assert.deepEqual(requests.slice(-3), ['/api/health', '/health', '/rooms/one/api/health']);
 });
 
-test(`real DataOps and MCP handlers with ${storage} fixtures and a synthetic staging ingress`, async (t) => {
+test(`real DataOps and MCP handlers with ${storage} fixtures${ingress ? ' through private staging ingress' : ' and a synthetic staging ingress'}`, async (t) => {
   const previousEnv = process.env;
   const uploads = await mkdtemp(resolve(tmpdir(), 'dataops-canary-'));
   let stopDatabase: (() => Promise<void>) | undefined;
@@ -226,15 +240,19 @@ test(`real DataOps and MCP handlers with ${storage} fixtures and a synthetic sta
       console.error('Local HTTP adapter failed', error);
       res.writeHead(500).end();
     }
-  });
-  const proxy = createProxyHandler({ upstreamBase: origin(api), issuer });
+  }, ingress?.apiPort);
+  const directProxy = createProxyHandler({ upstreamBase: origin(api), issuer });
+  const stagingProxy = ingress ? createProxyHandler({ upstreamBase: ingress.apiOrigin, issuer }) : directProxy;
   const mcp = await listen(t, (req, res) => {
     res.setHeader(ENVIRONMENT_HEADER, environment);
+    const proxy = environment === 'staging' ? stagingProxy : directProxy;
     void proxy(req, res).catch(() => res.writeHead(500).end());
-  });
+  }, ingress?.mcpPort);
   const apiAudience = `${origin(api)}/api`;
   const mcpAudience = `${origin(mcp)}/mcp`;
-  process.env.OAUTH_ALLOWED_RESOURCES = `${apiAudience},${mcpAudience}`;
+  const stageApiAudience = ingress ? `${ingress.apiOrigin}/api` : apiAudience;
+  const stageMcpAudience = ingress ? `${ingress.mcpOrigin}/mcp` : mcpAudience;
+  process.env.OAUTH_ALLOWED_RESOURCES = [...new Set([apiAudience, mcpAudience, stageApiAudience, stageMcpAudience])].join(',');
   const credential = (email: string, aud: string) => mintJwt(
     humanClaims(issuer, { aud, email, sub: email }), { privateKey: key.privateKey, kid },
   );
@@ -255,18 +273,25 @@ test(`real DataOps and MCP handlers with ${storage} fixtures and a synthetic sta
   const { downloadUrl: existingFileLink } = await existing.json();
   await runCanary({ ...fixtureConfig, ...credentials }, { local: true });
 
-  // This adapter verifies staging runner wiring in-process. Room policy in a
-  // deployed ingress remains a separate gate.
+  // The staged room policy stays in the fixture handler, including when a
+  // separate ingress forwards traffic to it.
   const stage = {
     ...fixtureConfig,
+    apiOrigin: ingress?.apiOrigin ?? fixtureConfig.apiOrigin,
+    mcpOrigin: ingress?.mcpOrigin ?? fixtureConfig.mcpOrigin,
     roomIds: ['pg-canary-room-one', 'pg-canary-room-two'],
     cardIds: ['pg-canary-stage-card-one', 'pg-canary-stage-card-two'],
     secondOperatorId,
   };
-  const secondOperatorToken = credential(secondOperatorEmail, apiAudience);
-  stagingAdmin = `Bearer ${credentials.adminToken}`;
+  const stageCredentials = ingress ? {
+    adminToken: credential(adminEmail, stageApiAudience),
+    operatorToken: credential(operatorEmail, stageApiAudience),
+    mcpOperatorToken: credential(operatorEmail, stageMcpAudience),
+  } : credentials;
+  const secondOperatorToken = credential(secondOperatorEmail, stageApiAudience);
+  stagingAdmin = `Bearer ${stageCredentials.adminToken}`;
   for (const [i, roomId] of stage.roomIds.entries()) {
-    roomOperators.set(roomId, `Bearer ${[credentials.operatorToken, secondOperatorToken][i]}`);
+    roomOperators.set(roomId, `Bearer ${[stageCredentials.operatorToken, secondOperatorToken][i]}`);
     roomCards.set(roomId, stage.cardIds[i]);
     await createCard(client, {
       ...templateLink(), id: stage.cardIds[i], title: `${FIXTURE_PREFIX}Staging Card ${i + 1}`,
@@ -275,8 +300,9 @@ test(`real DataOps and MCP handlers with ${storage} fixtures and a synthetic sta
   }
   environment = 'staging';
   if (postgres) {
-    await runCanary({ ...stage, ...credentials, secondOperatorToken, existingFileLink }, { readback: postgres.readback });
+    await runCanary({ ...stage, ...stageCredentials, secondOperatorToken, existingFileLink }, { readback: postgres.readback });
     assert.deepEqual(roomDenials, ['wrong operator', 'wrong resource', 'wrong operator', 'wrong resource']);
+    if (ingress) console.log('PASS private staging ingress for API, MCP and MCP-to-API traffic');
     return;
   }
   const configPath = resolve(uploads, 'fixture-config.json');

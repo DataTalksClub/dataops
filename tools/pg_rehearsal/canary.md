@@ -25,6 +25,23 @@ Both the local Card checks and the full two-room staging runner use the real API
 
 Look for four `PASS SQL room` lines per room. The runner compares SQL state to the HTTP Task at creation, assignment and completion, checks Card counts and lifecycle audit actions, and verifies that the Task row is absent after HTTP deletion. Teardown deletes the fixture and audit rows by their recorded keys and verifies zero remaining rows. The runner reserves the empty table before seeding and performs no DDL. If the process is forcibly terminated, inspect the dedicated table for leftover synthetic fixtures and have the rehearsal operator reset it before rerunning.
 
+### Route the staging phase through a private proxy
+
+With the same PostgreSQL fixture setup, provide all four settings below. Use distinct local ports. The API and MCP fixtures listen on the two fixed IPv4 loopback ports. Set up SSH local forwards from the proxy origin ports to the separate staging proxy's API and MCP listeners, and SSH reverse forwards from the proxy upstream ports back to the respective fixture ports. Keep all listeners on loopback.
+
+```sh
+DATAOPS_CANARY_STORAGE=pg \
+DATAOPS_CANARY_API_PORT=18481 \
+DATAOPS_CANARY_MCP_PORT=18482 \
+DATAOPS_CANARY_API_PROXY_ORIGIN=http://127.0.0.1:18491 \
+DATAOPS_CANARY_MCP_PROXY_ORIGIN=http://127.0.0.1:18492 \
+node --import tsx --test tools/pg_rehearsal/canary-local.test.mts
+```
+
+Forward the original method, path and query, body, Authorization header, response status and response headers. This includes room mounts, signed file queries, redirects and refusal responses. Preserve the MCP proxy origin's host and port in `Host` or `X-Forwarded-Host`, and use HTTP as the forwarded scheme so the MCP handler enforces the correct token audience. The fixture handlers supply the rehearsal environment and room response headers.
+
+The local Card checks run directly against the fixtures. During the two-room staging phase, the runner uses both proxy origins and the MCP handler sends its upstream requests through the API proxy origin. Look for `PASS private staging ingress for API, MCP and MCP-to-API traffic` after the SQL and room assertions pass. The fixture still supplies the synthetic room policy. Use the staging gate below to verify room authorization on a deployed application.
+
 ## Run the staging gate
 
 Use a disposable staging installation populated with synthetic data. Bind the API ingress and MCP ingress to two explicit IPv4 loopback ports. The runner requires `x-dataops-canary-environment: staging` on all responses, including refusals and redirects. Set this header only at the staging ingress. Its health checks use unauthenticated `GET /api/health` and `GET /health` before sending credentials. The MCP health response must identify `dataops-mcp` and report the exact configured loopback API origin as its upstream. Use a staging issuer that issues the MCP token for the audience the staging proxy enforces, and configure the API to accept that audience when MCP forwards the token.
