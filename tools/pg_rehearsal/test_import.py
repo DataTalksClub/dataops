@@ -32,6 +32,17 @@ class ImportTest(unittest.TestCase):
     def run_load(self, items, count=1):
         return load(self.db, {"fixture": {"ItemCount": count}}, lambda _: items)
 
+    def test_staging_guard(self):
+        marker = "cc041d5a-9b99-425c-ac9c-4588aafd4513"
+        with self.assertRaises(ValueError):
+            load(self.db, {}, None, marker)
+        self.db.execute(
+            "COMMENT ON SCHEMA dataops_v1 IS 'dataops-rehearsal:cc041d5a-9b99-425c-ac9c-4588aafd4513'"
+        )
+        self.assertEqual(load(self.db, {}, None, marker), [])
+        with self.assertRaises(ValueError):
+            load(self.db, {}, None, marker[:-1] + "4")
+
     def test_roundtrip(self):
         self.assertEqual(self.run_load([self.item]), [("fixture", 1, 1, 1)])
         self.assertEqual(

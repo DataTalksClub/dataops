@@ -7,6 +7,21 @@ isolated database ending in `_rehearsal`, and an owner with no access to live
 databases. Disable statement and parameter logging, external delivery and
 application access. Never attach production workers to a copy.
 
+## Isolated staging schema
+
+The default guard requires a database name ending in `_rehearsal`. In a
+dedicated staging database with a fixed name, use a fresh schema owned by
+the migration role. Deny application roles usage and all object privileges
+on `dataops_v1`, including inherited defaults. Verify those denials with the
+actual pooled login before loading. Keep synthetic canaries in their own
+schema. Set a unique UUID marker on the **empty** baseline schema with
+`COMMENT ON SCHEMA dataops_v1 IS 'dataops-rehearsal:<uuid>'`. Supply that
+UUID as `--staging-id` to the importer. This option requires an exact match
+and schema ownership, even in a database with the rehearsal suffix. Retire
+the marker with `COMMENT ON SCHEMA dataops_v1 IS NULL` after verification.
+Never mark a production schema. Run the integration tests only in a local
+disposable database with the suffix.
+
 ## Load a common point in time
 
 1. Obtain approved full DynamoDB JSON PITR exports for tasks, cards, files,

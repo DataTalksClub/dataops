@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import sys
+from uuid import UUID
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -108,15 +109,21 @@ def entry(pk, sk, item):
     return pk, sk, hashlib.sha256(canonical([pk, sk, item]).encode()).digest()
 
 
-def load(conn, descriptions, reader):
+def check_target(conn, staging_id):
+    if staging_id is None:
+        require(conn.info.dbname.endswith("_rehearsal"), "wrong target")
+        return
+    marker = "dataops-rehearsal:" + str(UUID(staging_id))
+    row = conn.execute("""SELECT obj_description(oid, 'pg_namespace'),
+        nspowner = current_user::regrole FROM pg_namespace
+        WHERE nspname = 'dataops_v1'""").fetchone()
+    require(row == (marker, True), "unmarked or unowned staging schema")
+
+
+def load(conn, descriptions, reader, staging_id=None):
     reports = []
     with conn.transaction():
-        require(
-            conn.execute("SELECT current_database()")
-            .fetchone()[0]
-            .endswith("_rehearsal"),
-            "target must be a rehearsal database",
-        )
+        check_target(conn, staging_id)
         conn.execute("SET LOCAL dataops.baseline = 'on'")
         conn.execute("SET LOCAL lock_timeout = '5s'")
         conn.execute("LOCK TABLE dataops_v1.items IN SHARE ROW EXCLUSIVE MODE")
@@ -154,7 +161,7 @@ def load(conn, descriptions, reader):
     return reports
 
 
-def knowledge(conn, s3, bucket, timestamp):
+def knowledge(conn, s3, bucket, timestamp, staging_id=None):
     """Check the versioned pointer and immutable publication at the baseline."""
     pages = s3.get_paginator("list_object_versions").paginate(
         Bucket=bucket, Prefix="active.json"
@@ -180,7 +187,7 @@ def knowledge(conn, s3, bucket, timestamp):
         "publication mismatch",
     )
     with conn.transaction():
-        require(conn.info.dbname.endswith("_rehearsal"), "wrong target")
+        check_target(conn, staging_id)
         for name, response, value in [("active.json", head, pointer), (key, pub, body)]:
             row = conn.execute(
                 """INSERT INTO dataops_v1.knowledge_objects(object_key,body,etag)
@@ -200,16 +207,23 @@ def main():
     parser.add_argument("--region", required=True)
     parser.add_argument("--table-prefix", required=True)
     parser.add_argument("--knowledge-bucket")
+    parser.add_argument("--staging-id", help="UUID on an isolated rehearsal schema")
     args = parser.parse_args()
     ddb = boto3.client("dynamodb", region_name=args.region)
     s3 = boto3.client("s3", region_name=args.region)
     descriptions = exports(ddb, sys.stdin, args.table_prefix)
     with psycopg.connect(autocommit=True) as conn:
         with conn.transaction():
-            report = load(conn, descriptions, lambda desc: records(s3, desc))
+            report = load(
+                conn, descriptions, lambda desc: records(s3, desc), args.staging_id
+            )
             if args.knowledge_bucket:
                 n = knowledge(
-                    conn, s3, args.knowledge_bucket, descriptions["tasks"]["ExportTime"]
+                    conn,
+                    s3,
+                    args.knowledge_bucket,
+                    descriptions["tasks"]["ExportTime"],
+                    args.staging_id,
                 )
     if args.knowledge_bucket:
         print("knowledge metadata 2/2; entries", n, "/", n)
