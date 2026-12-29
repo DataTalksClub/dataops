@@ -90,7 +90,7 @@ async function toolResult(response) {
   return envelope.result;
 }
 
-export async function runCanary(config, { local = false, log = console.log } = {}) {
+export async function runCanary(config, { local = false, log = console.log, readback } = {}) {
   requireCheck(!process.env.NODE_USE_ENV_PROXY
     && !process.execArgv.includes('--use-env-proxy')
     && !process.env.NODE_OPTIONS?.includes('--use-env-proxy'), 'Disable Node environment proxies for the canary');
@@ -237,10 +237,12 @@ export async function runCanary(config, { local = false, log = console.log } = {
       });
       const id = fixtureId(task?.id);
       const path = `/api/tasks/${id}`;
-      if (task.description === description) created.set(path, { description, room });
+      if (task.description === description) created.set(path, { description, room, id, index: i + 1 });
       requireCheck(task.description === description && task.cardId === cardId && task.status === 'todo' && task.assigneeId === adminId, 'Unexpected Task creation state');
+      await readback?.('created', { id, cardId, task, room: i + 1 });
       const assigned = await update('assign Task', path, { assigneeId: room.operatorId, expectedVersion: version(task) }, admin);
       requireCheck(assigned?.assigneeId === room.operatorId && version(assigned) > version(task), 'Assignment did not persist');
+      await readback?.('assigned', { id, cardId, task: assigned, room: i + 1 });
 
       if (local && i === 0) {
         const denied = await api('operator cross-Card move denial', path, 403, {
@@ -265,6 +267,7 @@ export async function runCanary(config, { local = false, log = console.log } = {
       requireCheck(persisted?.id === id && persisted.cardId === cardId && persisted.status === 'done'
         && persisted.assigneeId === room.operatorId && persisted.completedBy === room.operatorId && Boolean(persisted.completedAt)
         && version(persisted) === version(completed) && version(persisted) > version(assigned), 'Unexpected persisted completion');
+      await readback?.('completed', { id, cardId, task: persisted, room: i + 1 });
 
       if (local || i === 0) {
         const result = await toolResult(await mcpCall('MCP authenticated Task read', path, 200, mcpOperator));
@@ -289,13 +292,14 @@ export async function runCanary(config, { local = false, log = console.log } = {
     failure = error;
   }
 
-  for (const [path, { description, room }] of created) {
+  for (const [path, { description, room, id, index }] of created) {
     try {
       const task = await json(await room.api('read for cleanup', path, 200, admin));
       requireCheck(task?.description === description, 'Task no longer matches the run marker');
       await room.api('delete synthetic Task', path, 204, { ...admin, method: 'DELETE', body: { expectedVersion: version(task) } });
       const missing = await room.api('verify Task cleanup', path, 404, admin);
       await missing.body?.cancel();
+      await readback?.('deleted', { id, cardId: room.cardId, room: index });
     } catch {
       log(`FAIL cleanup for ${path}`);
       failure ??= new Error('Could not verify synthetic Task cleanup');

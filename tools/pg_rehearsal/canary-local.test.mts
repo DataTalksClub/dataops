@@ -3,11 +3,17 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { ENVIRONMENT_HEADER, FILE_NAME, FILE_TEXT, FIXTURE_PREFIX, ROOM_HEADER, runCanary } from './canary.mjs';
 import type { LambdaResponse } from '../../backend/src/types';
+
+const storage = process.env.DATAOPS_CANARY_STORAGE ?? 'dynalite';
+assert(['dynalite', 'pg'].includes(storage), 'DATAOPS_CANARY_STORAGE must be dynalite or pg');
+assert(!process.env.NODE_USE_ENV_PROXY && !process.env.NODE_OPTIONS?.includes('--use-env-proxy')
+  && !process.execArgv.includes('--use-env-proxy'), 'Disable Node environment proxies for the canary');
 
 async function listen(t: TestContext, listener: RequestListener): Promise<Server> {
   const server = createServer(listener);
@@ -74,9 +80,9 @@ test('staging guard rejects external origins, absent attestation and an unrelate
   assert.deepEqual(requests.slice(-3), ['/api/health', '/health', '/rooms/one/api/health']);
 });
 
-test('real DataOps and MCP handlers with local fixtures and a synthetic staging ingress', async (t) => {
+test(`real DataOps and MCP handlers with ${storage} fixtures and a synthetic staging ingress`, async (t) => {
   const previousEnv = process.env;
-  const uploads = await mkdtemp(resolve(import.meta.dirname, '../../.canary-uploads-'));
+  const uploads = await mkdtemp(resolve(tmpdir(), 'dataops-canary-'));
   let stopDatabase: (() => Promise<void>) | undefined;
   t.after(async () => {
     try {
@@ -96,25 +102,40 @@ test('real DataOps and MCP handlers with local fixtures and a synthetic staging 
     DATAOPS_TABLE_PREFIX: 'pg-canary',
     DATAOPS_FILE_STORAGE_PROVIDER: 'local-dev',
     UPLOAD_DIR: uploads,
+    // The PG adapter replaces DocumentClient.send. Keep an inert loopback
+    // endpoint on every SDK client, including if that interception regresses.
+    ...(storage === 'pg' ? { DYNAMODB_ENDPOINT: 'http://127.0.0.1:1' } : {}),
   };
 
+  const postgres = storage === 'pg'
+    ? await (await import('./canary-pg.mjs')).connectCanaryPostgres(previousEnv)
+    : undefined;
+  if (postgres) {
+    stopDatabase = postgres.close;
+  } else {
+    const { startLocal, stopLocal } = await import('../../backend/scripts/local-dynamodb');
+    stopDatabase = stopLocal;
+    await startLocal();
+  }
+
   const [
-    { startLocal, createTables, stopLocal }, { getClient }, { handler },
+    { getClient }, { handler },
     { createUserWithId }, { createCard }, { createTask }, { createFile, LIBRARY_TASK_ID },
     { createSponsorDoc }, { saveFile }, { generateSigningKey, humanClaims, mintJwt, startJwksServer },
     { putEmptyTemplate, templateLink }, { createProxyHandler },
   ] = await Promise.all([
-    import('../../backend/scripts/local-dynamodb'), import('../../backend/src/db/client'),
+    import('../../backend/src/db/client'),
     import('../../backend/src/handler'), import('../../backend/src/db/users'),
     import('../../backend/src/db/cards'), import('../../backend/src/db/tasks'), import('../../backend/src/db/files'),
     import('../../backend/src/db/sponsorDocs'), import('../../backend/src/storage'), import('../../backend/tests/helpers/issuer-rig'),
     import('../../backend/tests/helpers/cardTemplate'), import('../../mcp/src/proxy.mjs'),
   ]);
 
-  stopDatabase = stopLocal;
-  await startLocal();
   const client = await getClient();
-  await createTables(client);
+  if (!postgres) {
+    const { createTables } = await import('../../backend/scripts/local-dynamodb');
+    await createTables(client);
+  }
   const adminEmail = 'pg-canary-admin@example.test';
   const operatorEmail = 'pg-canary-operator@example.test';
   const secondOperatorEmail = 'pg-canary-second-operator@example.test';
@@ -253,6 +274,11 @@ test('real DataOps and MCP handlers with local fixtures and a synthetic staging 
     });
   }
   environment = 'staging';
+  if (postgres) {
+    await runCanary({ ...stage, ...credentials, secondOperatorToken, existingFileLink }, { readback: postgres.readback });
+    assert.deepEqual(roomDenials, ['wrong operator', 'wrong resource', 'wrong operator', 'wrong resource']);
+    return;
+  }
   const configPath = resolve(uploads, 'fixture-config.json');
   await writeFile(configPath, JSON.stringify(stage));
   const { stdout } = await promisify(execFile)(process.execPath, [

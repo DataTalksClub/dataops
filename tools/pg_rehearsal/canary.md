@@ -10,7 +10,20 @@ node --import tsx --test tools/pg_rehearsal/canary-local.test.mts
 
 The test starts the DataOps Lambda HTTP handler, standalone MCP handler, synthetic issuer and in-memory Dynalite on ephemeral loopback ports. It uses signed synthetic bearer tokens with normal auth enforcement, a temporary local file store, and test fixtures. It checks Task creation, versioned assignment to an operator, completion by that operator and readback in two Cards. It also checks denied cross-Card movement, authenticated MCP Task reads, anonymous and invalid-token MCP refusals, upstream authorization through MCP, Task and library file authorization and bytes, and the legacy podcast and webinar redirects with their query preserved. The run verifies that it can delete its synthetic Tasks and that they are gone.
 
-DataOps currently authorizes Card administration by owner and role. Its audience Q&A rooms are unrelated to Task visibility. The local cross-Card check therefore provides evidence for Card administration only. The test also runs the full staging CLI against a synthetic two-room ingress wrapping the same real handlers. That run exercises the runner and both denial paths with fixture policy. The deployed room gate requires the separate staging ingress described below. The local app still uses the DynamoDB interface and the repository's Dynalite transaction emulator. This check provides no evidence about the PostgreSQL persistence path, deployed object storage or external delivery.
+DataOps authorizes Card administration by owner and role. The local cross-Card check covers Card administration. The test also runs the full staging CLI against a synthetic two-room ingress wrapping the same real handlers. That run exercises the runner and both denial paths with fixture policy. Use the staging gate below to verify a deployed room ingress.
+
+## Run the two-room check with PostgreSQL
+
+Use an isolated PostgreSQL 16 rehearsal database, or reach it through a local tunnel to the rehearsal transaction pool. Provide a dedicated, empty `dataops_canary.items` table with the same columns, constraints and primary key as `dataops_v1.items`. Give the canary role schema usage and only SELECT, INSERT, UPDATE and DELETE on the canary table. Set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and `PGPASSWORD` in the environment. The database client uses plain PG protocol on this connection, so use the local database or the secured tunnel endpoint.
+
+```sh
+npm ci --prefix tools/pg_rehearsal/canary-pg-deps
+DATAOPS_CANARY_STORAGE=pg node --import tsx --test tools/pg_rehearsal/canary-local.test.mts
+```
+
+Both the local Card checks and the full two-room staging runner use the real API and MCP handlers with synthetic credentials, the fixture room policy and temporary local file storage. In PG mode every storage command goes through the test adapter to `dataops_canary.items`. The adapter stores DynamoDB AttributeValue maps in JSONB, accepts only the command shapes used by this canary and fails the run on any unsupported command. Multi-row writes use a single SQL transaction. SQL queries use unnamed statements and require no session state, so PgBouncer can run in transaction mode with prepared-statement tracking disabled.
+
+Look for four `PASS SQL room` lines per room. The runner compares SQL state to the HTTP Task at creation, assignment and completion, checks Card counts and lifecycle audit actions, and verifies that the Task row is absent after HTTP deletion. Teardown deletes the fixture and audit rows by their recorded keys and verifies zero remaining rows. The runner reserves the empty table before seeding and performs no DDL. If the process is forcibly terminated, inspect the dedicated table for leftover synthetic fixtures and have the rehearsal operator reset it before rerunning.
 
 ## Run the staging gate
 
