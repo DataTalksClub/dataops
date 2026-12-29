@@ -20,12 +20,12 @@ application access. Never attach production workers to a copy.
    directory, passing the seven records on stdin to the last command.
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 -f schema.sql -f outbox.sql
+psql -X -v ON_ERROR_STOP=1 -f schema.sql -f outbox.sql -f outbox_banner.sql
 uv run --with boto3 --with 'psycopg[binary]' python -m unittest -v test_import
 uv run import_snapshot.py --region REGION --table-prefix PREFIX --knowledge-bucket BUCKET
 ```
 
-3. Require matching row counts and hash ranges and zero baseline outbox
+3. Run `psql -X -v ON_ERROR_STOP=1 -f reconcile.sql`. Require matching row counts and hash ranges and zero baseline outbox
    entries. Check the typed views separately. A physical tasks row can be
    auxiliary state. Compare task IDs, owner/assignee and upstream room
    mappings, ordering at page boundaries, history, file associations and
