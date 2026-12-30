@@ -12,7 +12,7 @@ import { openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
 import { executeErasureRun } from "../src/privacy/erasure-run.mjs";
 import { mailchimp } from "../src/privacy/erasure-mailchimp.mjs";
-import { draftMail, mailStatus, uploadExport } from "../src/privacy/erasure-delivery.mjs";
+import { downloadLinkFromMail, draftMail, mailStatus, readSyntheticDraft, syncDelivery } from "../src/privacy/erasure-delivery.mjs";
 import { removeLiveCaseCopy, scheduleCaseExpiry } from "../src/privacy/erasure-expiry.mjs";
 import {
   approvalFor, assertSubjectOnly, openCase, openFlow, syntheticSubject,
@@ -389,23 +389,25 @@ function liveCompleteCase(t) {
   const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-test-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const root = join(parent, "case");
-  openCase(root, { mode: "live", email: "Real@Person.test", requestRef: "r", verificationRef: "v" });
+  openCase(root, { mode: "live", email: "Real@Person.test", requestRef: "T-1", verificationRef: "v" });
   const store = openStore(root);
   const state = store.read("operator", "case.json");
   for (const entry of Object.values(state.sources)) Object.assign(entry, { status: "erased_verified" });
   state.sources.relay.retained = [{ name: "do-not-readd suppression", note: "kept so the address is never added again" }];
   state.sources.mailchimp.status = "excluded";
-  state.plan = { approval: "a", scope: ["website"], expiresAt: "2026-02-01T00:00:00.000Z" };
+  const copyExpiresAt = new Date(Date.now() + 60_000).toISOString();
+  const data = { format: 2, sources: { website: { accounts: [{ email: "real@person.test" }] } } };
+  state.plan = { approval: "a", scope: ["website"], expiresAt: copyExpiresAt, copyExpiresAt, exportHash: sha(JSON.stringify(data)) };
   state.completedAt = "2026-01-01T00:00:00.000Z";
   store.write("operator", "case.json", state);
-  store.write("recipient", "data.json", { format: 2, sources: { website: { accounts: [{ email: "real@person.test" }] } } });
+  store.write("recipient", "data.json", data);
   store.write("recipient", "receipt.md", "# receipt\n");
   return { root, store, parent };
 }
 
 test("the template must be agreed before a live draft, and renders HTML and plain text", async (t) => {
   const { root } = liveCompleteCase(t);
-  await assert.rejects(draftMail(root, { api: {}, thread: "thr", originalSubject: "Delete me" }), { code: "template_not_agreed" });
+  await assert.rejects(draftMail(root, { api: {}, thread: "thr", originalSubject: "Delete me", agreed: "stale-digest" }), { code: "template_not_agreed" });
   const preview = templatePreview();
   assert.equal(preview.text, [
     "Hi,",
@@ -420,70 +422,116 @@ test("the template must be agreed before a live draft, and renders HTML and plai
   assert.equal(templateDigest().length, 64);
 });
 
-test("queues one threaded draft with the protected export, deduplicates, and records the approved send once", async (t) => {
+function fakeWebsite() {
+  let file;
+  const calls = [];
+  return {
+    calls,
+    linkFor: (token) => "https://datatalks.club/privacy/export/#" + token,
+    async admin(operation, caseId, fields) {
+      calls.push(operation);
+      if (operation === "store") {
+        assert.match(fields.token_digest, /^[0-9a-f]{64}$/);
+        assert.equal(file?.token_digest ?? fields.token_digest, fields.token_digest);
+        file = fields;
+        return { file_digest: sha(Buffer.from(fields.sealed_file, "base64")), expires_at: fields.expires_at, ready: true };
+      }
+      return {
+        expires_at: file.expires_at, downloads: ["2026-01-02T00:00:01Z", "2026-01-02T00:00:02Z"],
+        restore_requested_at: "2026-01-02T00:00:03Z", deleted_at: operation === "expire" ? file.expires_at : null,
+      };
+    },
+    async verify(link, size) {
+      assert.equal(sha(new URL(link).hash.slice(1)), file.token_digest);
+      assert.equal(size, Buffer.from(file.sealed_file, "base64").length - 28);
+      calls.push("verify");
+    },
+  };
+}
+
+test("retries one verified link without attaching the export, and records the approved send", async (t) => {
   isolateConfig();
   const { root, store } = liveCompleteCase(t);
-  const exportBytes = readFileSync(join(root, "recipient", "data.json"));
+  const website = fakeWebsite();
   let created = 0;
+  let loseAcknowledgement = true;
   const posts = [];
   const portal = {
     "POST /api/email-queue/items": (call) => {
       posts.push(call.body);
       created += 1;
-      return { status: created === 1 ? 201 : 200, body: { created: created === 1, duplicate: created > 1, item: { id: "item-1", status: "pending-approval" } } };
+      if (loseAcknowledgement) return { status: 503, body: {} };
+      return { status: 200, body: { duplicate: true, item: { id: "item-1", status: "pending-approval" } } };
     },
   };
   fakePortal(portal);
   const { apiFor } = await import("../src/session.mjs");
   const api = apiFor({});
-  const upload = async () => ({ file: { id: "file-1", checksum: `sha256:${sha(exportBytes)}` } });
-  const stored = await uploadExport(root, { api, taskId: "T-1", upload });
-  assert.equal(stored.fileId, "file-1");
-  assert.equal((await uploadExport(root, { api, taskId: "T-1", upload })).deduplicated, true);
+  const options = { api, website, taskId: "T-1", thread: "18c1", originalSubject: "Re: Delete my data", agreed: templateDigest() };
 
-  const first = await draftMail(root, { api, thread: "18c1", originalSubject: "Re: Delete my data", agreed: templateDigest() });
-  const again = await draftMail(root, { api, thread: "18c1", originalSubject: "Re: Delete my data", agreed: templateDigest() });
+  await assert.rejects(draftMail(root, options), { code: "delivery_queue_unavailable" });
+  loseAcknowledgement = false;
+  const first = await draftMail(root, options);
+  const again = await draftMail(root, options);
   assert.equal(first.itemId, "item-1");
   assert.equal(again.deduplicated, true);
-  assert.equal(posts[0].idempotencyKey, posts[1].idempotencyKey);
-  assert.deepEqual(posts[0].content.recipients, ["real@person.test"]);
-  assert.equal(posts[0].content.threadId, "18c1");
-  assert.equal(posts[0].content.subject, "Re: Delete my data");
-  assert.equal(posts[0].content.html, templatePreview().html);
-  assert.equal(posts[0].content.text, templatePreview().text);
-  assert.doesNotMatch(posts[0].content.text + posts[0].content.html, /Real@Person|real@person/);
-  assert.deepEqual(posts[0].content.attachments, [{ fileId: "file-1", name: "your-data.json" }]);
+  assert.equal(created, 2);
+  assert.deepEqual(posts[0], posts[1]);
+  assert.deepEqual(website.calls, ["store", "verify", "store", "verify"]);
+  const { content } = posts[0];
+  const link = downloadLinkFromMail(content);
+  assert.match(link, /^https:\/\/datatalks\.club\/privacy\/export\/#[-_A-Za-z0-9]{43}$/);
+  assert.equal(content.text, templatePreview().text.replace("<DOWNLOAD LINK>", link));
+  assert.equal(content.html, templatePreview().html.replace("&lt;DOWNLOAD LINK&gt;", `<a href="${link}">${link}</a>`));
+  assert.deepEqual(content.recipients, ["real@person.test"]);
+  assert.equal(content.threadId, "18c1");
+  assert.equal(content.subject, "Re: Delete my data");
+  assert.doesNotMatch(content.text + content.html, /Real@Person|real@person/);
+  assert.equal("attachments" in content, false);
+  assert.equal(store.exists("operator", "pending-download-mail.json"), false);
+  assert.equal(store.read("operator", "case.json").delivery.tokenDigest, sha(new URL(link).hash.slice(1)));
+  assert.ok(!JSON.stringify(store.read("operator", "case.json")).includes(link));
 
   const queued = () => ({
     id: "item-1", status: "scheduled", revision: 1, recipients: [{ email: "real@person.test" }], cc: [], bcc: [], threadId: "18c1",
-    subject: posts[0].content.subject, text: posts[0].content.text, html: posts[0].content.html,
-    attachments: [{ fileId: "file-1", sha256: sha(exportBytes) }], approval: { reviewedBy: "owner" },
+    subject: content.subject, text: content.text, html: content.html, attachments: [], approval: { reviewedBy: "owner" },
   });
   let item = queued();
   portal["GET /api/email-queue/items/item-1"] = () => ({ item });
-  assert.equal((await mailStatus(root, { api })).status, "scheduled");
+  assert.equal((await mailStatus(root, { api, website })).status, "scheduled");
+  assert.equal(store.read("operator", "case.json").delivery.downloads.length, 2);
+  assert.ok(store.read("operator", "case.json").delivery.restoreRequestedAt);
   item = { ...queued(), recipients: [{ email: "real@person.test" }, { email: "other@person.test" }] };
-  assert.equal((await mailStatus(root, { api })).status, "content_drift");
+  assert.equal((await mailStatus(root, { api, website })).status, "content_drift");
+  item = { ...queued(), attachments: [{ fileId: "unexpected" }] };
+  assert.equal((await mailStatus(root, { api, website })).sendAllowed, false);
   item = { ...queued(), text: "edited" };
-  assert.equal((await mailStatus(root, { api })).sendAllowed, false);
+  assert.equal((await mailStatus(root, { api, website })).sendAllowed, false);
   item = { ...queued(), status: "sent", receipt: { messageId: "m-1", sentAt: "2026-01-02T00:00:00Z" } };
-  assert.equal((await mailStatus(root, { api })).sentAt, "2026-01-02T00:00:00Z");
+  assert.equal((await mailStatus(root, { api, website })).sentAt, "2026-01-02T00:00:00Z");
   assert.equal(store.read("operator", "case.json").mail.messageId, "m-1");
-  await assert.rejects(draftMail(root, { api, thread: "18c1", originalSubject: "x", agreed: templateDigest() }), { code: "already_sent" });
+  await assert.rejects(draftMail(root, options), { code: "already_sent" });
+  assert.ok((await syncDelivery(root, { website, expire: true })).deletedAt);
 });
 
-test("a synthetic draft only renders files and sends nothing", async (t) => {
+test("a synthetic draft prepares a download link and queues nothing", async (t) => {
   const { flow, key, root, store } = setup(t);
+  const website = fakeWebsite();
+  const options = { api: null, website, thread: "t", originalSubject: "Delete my data", now: Date.UTC(2026, 0, 1) };
   flow.discover();
   flow.export();
   flow.erase({ approval: approvalFor(root, "erase"), key });
-  await assert.rejects(draftMail(root, { api: null, thread: "t", originalSubject: "s" }), { code: "scope_unresolved_or_unconfirmed" });
+  await assert.rejects(draftMail(root, options), { code: "scope_unresolved_or_unconfirmed" });
   resolveAll(flow);
   flow.receipt({ confirmComplete: true });
-  const result = await draftMail(root, { api: null, thread: "t", originalSubject: "Delete my data" });
+  const result = await draftMail(root, options);
   assert.equal(result.queued, false);
-  assert.ok(store.exists("operator", "mail-preview.html"));
-  assert.match(readFileSync(join(root, "operator", "mail-preview.txt"), "utf8"), /^Re: Delete my data/);
+  assert.match(readSyntheticDraft(root).text, /https:\/\/datatalks\.club\/privacy\/export\/#/);
+  assert.equal("attachments" in readSyntheticDraft(root), false);
+  assert.ok(store.read("operator", "case.json").delivery.expiresAt);
+  assert.throws(() => flow.authorizeReplay(), { code: "replay_approval_unavailable" });
+  await syncDelivery(root, { website });
+  flow.authorizeReplay();
 });
 
 /* ---- command line ---- */
@@ -511,7 +559,7 @@ test("the command line runs the synthetic phases and exits 7 while the case is p
   assert.equal(run("receipt", "--case-dir", caseDir, "--confirm-complete").status, 0);
   assert.equal(readdirSync(join(caseDir, "recipient")).sort().join(), "data.json,inventory.md,receipt.md");
   const template = run("template");
-  assert.equal(JSON.parse(template.stdout).agreed, false);
+  assert.equal(JSON.parse(template.stdout).agreed, true);
 });
 
 test("the synthetic check passes end to end", () => {

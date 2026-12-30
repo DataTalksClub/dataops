@@ -366,6 +366,7 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
         const snapshot = store.exists("restricted", "snapshot.json") ? store.read("restricted", "snapshot.json") : null;
         const scope = state.plan?.scope ?? [];
         if (state.mode !== "synthetic" || !snapshot || Date.parse(snapshot.expiresAt) <= now || state.mail?.sentAt ||
+            (state.delivery && !state.delivery.restoreRequestedAt) ||
             state.replay?.done || !scope.length || !scope.every((id) => state.sources[id].status === "erased_verified")) {
           throw new FlowError("replay_approval_unavailable");
         }
@@ -417,6 +418,7 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
           }
         } else if (snapshot && Date.parse(snapshot.expiresAt) <= now) {
           store.remove("restricted", "snapshot.json");
+          if (state.delivery && store.exists("recipient", "data.json")) store.remove("recipient", "data.json");
           audit("snapshot_expired");
           persist();
         }

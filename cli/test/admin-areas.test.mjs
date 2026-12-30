@@ -147,7 +147,7 @@ describe("admin-only areas in help", () => {
     assert.equal(await run(["erasure", "--help"], erasure), 0);
     assert.doesNotMatch(erasure.text(), /^\s*draft --case-dir/m);
     assert.doesNotMatch(erasure.text(), /^\s*mail-status --case-dir/m);
-    assert.match(erasure.text(), /^\s*upload-export --case-dir/m);
+    assert.match(erasure.text(), /^\s*delivery-status --case-dir/m);
     assert.match(erasure.text(), /^\s*status --case-dir/m);
 
     const unknown = captureIo();

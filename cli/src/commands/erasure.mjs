@@ -3,18 +3,19 @@ import { createReadStream, lstatSync, mkdtempSync, readFileSync, rmSync } from "
 import { createInterface } from "node:readline/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { AuthError, ConflictError, UsageError } from "../errors.mjs";
 import { apiFor } from "../session.mjs";
 import { optionalString } from "../format.mjs";
 import { openStore } from "../privacy/case-store.mjs";
-import { draftMail, mailStatus, uploadExport } from "../privacy/erasure-delivery.mjs";
+import { downloadLinkFromMail, draftMail, mailStatus, readSyntheticDraft, syncDelivery } from "../privacy/erasure-delivery.mjs";
+import { websiteDelivery } from "../privacy/erasure-website.mjs";
 import {
   FlowError, approvalFor, openCase, openFlow, syntheticSubject,
 } from "../privacy/erasure-flow.mjs";
 import { agreedTemplateDigest, templateDigest, templatePreview } from "../privacy/erasure-mail.mjs";
 import { relayAdapterCheck } from "../privacy/relay.mjs";
 import { slackModeration } from "../privacy/slack-moderation.mjs";
-import { uploadFile } from "./tasks.mjs";
 import { get as getSecret } from "./secrets.mjs";
 import { resolveTaskId } from "../shortIds.mjs";
 import { executeErasureRun } from "../privacy/erasure-run.mjs";
@@ -38,15 +39,15 @@ Case phases (each prints identifier-free output)
 
 Reply in the original thread (owner approves the exact revision in the email queue)
   template                                    the fixed wording and its digest, for agreement
-  upload-export --case-dir DIR --task TASK-ID protected export as a private Task file
-  draft --case-dir DIR --thread GMAIL-MESSAGE-ID --subject ORIGINAL-SUBJECT
+  draft --case-dir DIR --task TASK-ID --thread GMAIL-MESSAGE-ID --subject ORIGINAL-SUBJECT
+  delivery-status --case-dir DIR              reads download times, restore request, and expiry evidence
   mail-status --case-dir DIR                  compares the queued item to the case; records the send once
 
 Controlled replay (synthetic sources only)
   authorize-replay --case-dir DIR --confirm
   replay --case-dir DIR --approval DIGEST --key-file FILE
 
-  synthetic-check --retention-seconds N [--relay-adapter EXECUTABLE] [--slack-moderation]
+  synthetic-check --synthetic --retention-seconds N [--delivery-origin http://127.0.0.1:PORT] [--relay-adapter EXECUTABLE] [--slack-moderation]
 
 Use a new private case directory outside every checkout and a separately stored
 32-byte raw key file. Live subjects are read from stdin, never from arguments.
@@ -84,10 +85,18 @@ const messages = {
   template_not_agreed: "The email template has not been agreed. Show the template and obtain Alexey's agreement first.",
   receipt_or_export_missing: "The receipt or recipient export is missing.",
   original_thread_and_subject_required: "Pass the original --thread and --subject.",
-  export_not_uploaded: "Run upload-export first.",
+  legacy_attachment_requires_review: "Resolve the previous attachment draft and private file under the case SOP before preparing a download link.",
+  delivery_credential_required: "Load the scoped website credential into DTC_TOKEN.",
+  delivery_check_requires_loopback: "Use a synthetic website at http://127.0.0.1:PORT.",
+  delivery_website_unavailable: "The website delivery service refused the request or did not answer.",
+  delivery_queue_unavailable: "The queue did not acknowledge the draft. Check Sent and retry the same draft.",
+  delivery_link_failed: "The website link did not verify.",
+  download_placeholder_missing: "The confirmation template must contain its download-link placeholder.",
+  export_too_large: "The recipient export exceeds the 20 MiB delivery limit.",
+  delivery_expired: "The case copy has expired.",
+  mail_case_conflict: "The pending reply or private case file does not match the case.",
   no_draft: "No draft has been queued for this case.",
   uploaded_export_does_not_match: "The stored export does not match the case export.",
-  synthetic_cases_never_upload: "Synthetic cases never upload or queue anything.",
   ENOENT: "A required case artifact or key file is missing.",
   EEXIST: "The case already exists or is locked by another operation.",
   EACCES: "Permission denied for a required case artifact or key file.",
@@ -253,41 +262,58 @@ async function template(args, io) {
   return result;
 }
 
-async function upload(args, io) {
-  guard(args, ["caseDir", "task"]);
-  const taskId = need(args, "task", "Pass the owning --task id.");
-  const result = await safely(() => uploadExport(caseDir(args), { api: apiFor(args), taskId, upload: uploadFile }));
-  if (!args.json) io.print(`Export stored as a private Task file${result.deduplicated ? " (already stored)" : ""}.`);
+async function draft(args, io) {
+  guard(args, ["caseDir", "task", "thread", "subject"]);
+  const root = caseDir(args);
+  if (openStore(root).read("operator", "case.json").mode !== "live") throw new UsageError("Use the synthetic check with a local website to prepare a fixture draft.");
+  const taskRef = need(args, "task", "Pass the owning --task id.");
+  const thread = need(args, "thread", "Pass the original --thread.");
+  const originalSubject = need(args, "subject", "Pass the original --subject.");
+  const result = await safely(async () => {
+    const api = apiFor(args);
+    const taskId = await resolveTaskId(api, taskRef);
+    return draftMail(root, { api, website: websiteDelivery(), taskId, thread, originalSubject });
+  });
+  if (!args.json) io.print(`Draft ${result.deduplicated ? "already queued" : "queued"} as ${result.itemId} (${result.status}). Review the exact revision in the email queue.`);
   return result;
 }
 
-async function draft(args, io) {
-  guard(args, ["caseDir", "thread", "subject"]);
-  const thread = need(args, "thread", "Pass the original --thread.");
-  const originalSubject = need(args, "subject", "Pass the original --subject.");
-  const state = openStore(caseDir(args)).read("operator", "case.json");
-  const result = await safely(() => draftMail(caseDir(args), { api: state.mode === "live" ? apiFor(args) : null, thread, originalSubject }));
-  if (!args.json) {
-    io.print(result.queued
-      ? `Draft ${result.deduplicated ? "already queued" : "queued"} as ${result.itemId} (${result.status}). The owner reviews and approves it in the email queue; nothing is sent yet.`
-      : "Synthetic draft rendered to the case directory. Nothing was queued.");
-  }
-  return result;
+async function deliveryStatus(args, io) {
+  guard(args, ["caseDir"]);
+  const record = await safely(() => syncDelivery(caseDir(args), { website: websiteDelivery() }));
+  if (!record) throw new UsageError("The case has no download link.");
+  const { expiresAt, downloads, restoreRequestedAt, deletedAt } = record;
+  if (!args.json) io.print(`Downloads: ${downloads.length}. Restore request: ${restoreRequestedAt ?? "none"}. Copy deleted: ${deletedAt ?? "pending"}.`);
+  return { expiresAt, downloads, restoreRequestedAt, deletedAt };
+}
+
+async function expire(args, io) {
+  guard(args, ["caseDir"]);
+  const root = caseDir(args);
+  const local = await safely(() => openFlow(root).expire());
+  const state = openStore(root).read("operator", "case.json");
+  if (!state.delivery) return show(args, io, inProgress(local));
+  const result = await safely(() => syncDelivery(root, { website: websiteDelivery(), expire: true }));
+  return show(args, io, { ...inProgress(local), deliveryDeletedAt: result.deletedAt });
 }
 
 async function mail(args, io) {
   guard(args, ["caseDir"]);
-  const result = await safely(() => mailStatus(caseDir(args), { api: apiFor(args) }));
-  if (!args.json) io.print(`Queued email: ${result.status}${result.sendAllowed ? "" : ". Content differs from the case; do not approve it."}`);
-  if (result.status === "content_drift") return { ...result, status: "partial" };
+  const result = await safely(() => mailStatus(caseDir(args), { api: apiFor(args), website: websiteDelivery() }));
+  if (!args.json) io.print(`Queued email: ${result.status}${result.sendAllowed ? "" : ". This draft cannot be approved for sending."}`);
+  if (result.status === "content_drift" || (!result.sendAllowed && result.status !== "sent")) return { ...result, status: "partial" };
   return result;
 }
 
-async function syntheticCheck(args, io) {
-  guard(args, ["retentionSeconds", "relayAdapter", "slackModeration"], { needsMode: true });
+export async function syntheticCheck(args, io) {
+  guard(args, ["retentionSeconds", "relayAdapter", "slackModeration", "deliveryOrigin"], { needsMode: true });
   if (args.synthetic !== true) throw new AuthError("Erasure checks require --synthetic.");
   const seconds = Number(need(args, "retentionSeconds", "Pass an explicit --retention-seconds."));
   if (!Number.isSafeInteger(seconds) || seconds <= 0) throw new UsageError("Retention must be a positive number of seconds.");
+  const website = args.deliveryOrigin === undefined ? null : await safely(() => websiteDelivery({
+    syntheticOrigin: need(args, "deliveryOrigin", "Pass a loopback website URL."),
+  }));
+  if (website && seconds > 60) throw new UsageError("Use at most 60 seconds for the website fixture.");
   const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-"));
   const key = randomBytes(32);
   let time = Date.now();
@@ -313,7 +339,22 @@ async function syntheticCheck(args, io) {
       const done = flow.receipt({ confirmComplete: true });
       const data = JSON.stringify(openStore(root).read("recipient", "data.json"));
       const clean = !/another-person|fixture-credential|fixture-secret|fixture-hash/.test(data);
-      const mailPreview = await draftMail(root, { api: null, thread: "synthetic-thread", originalSubject: "Delete my data" });
+      let deliveryPassed = true;
+      let link;
+      if (website) {
+        const draft = await draftMail(root, { api: null, website, thread: "synthetic-thread", originalSubject: "Delete my data" });
+        const mail = readSyntheticDraft(root);
+        link = downloadLinkFromMail(mail);
+        const firstDownload = await website.recipient("file", link);
+        const expected = readFileSync(join(root, "recipient", "data.json"));
+        const again = await website.recipient("file", link);
+        const restore = await website.recipient("restore", link);
+        const record = await syncDelivery(root, { website });
+        deliveryPassed = draft.queued === false && !("attachments" in mail) && !mail.text.includes(syntheticSubject) &&
+          firstDownload.ok && Buffer.from(await firstDownload.arrayBuffer()).equals(expected) &&
+          again.ok && Buffer.from(await again.arrayBuffer()).equals(expected) &&
+          restore.ok && record.restoreRequestedAt !== null && record.downloads.length === 2;
+      }
       flow.authorizeReplay();
       const replayed = flow.replay({ approval: approvalFor(root, "replay"), key });
       const db = openStore(root).read("operator", "fixture.json");
@@ -323,15 +364,25 @@ async function syntheticCheck(args, io) {
         db.relay.suppressions.length === 1;
       time += seconds * 1000;
       const expired = flow.expire();
+      if (website) {
+        await delay(Math.max(0, time - Date.now()) + 100);
+        const deleted = await syncDelivery(root, { website, expire: true });
+        const check = await website.recipient("file", link);
+        const page = await check.text();
+        deliveryPassed &&= Boolean(deleted.deletedAt) && check.status === 410 &&
+          page.includes("Download link expired") && !page.includes("your-data.json") &&
+          !openStore(root).exists("recipient", "data.json");
+      }
       const relayAdapter = args.relayAdapter === undefined ? undefined : relayAdapterCheck(
         need(args, "relayAdapter", "Pass the Relay adapter launcher path."), join(parent, "relay"), seconds, randomBytes(32), openStore(root));
       const slackAdapter = args.slackModeration ? slackModeration({ _: [], json: true, synthetic: true, operation: "synthetic-check", retentionSeconds: String(seconds) }, io) : undefined;
       const passed = first.status === "partial" && retry.sources.filter((entry) => entry.status === "erased_verified").length === 3 && refused &&
-        done.blanketConfirmation === "allowed" && clean && mailPreview.queued === false && replayRefusesComplete && noOptIn && expired.restrictedCopy === false;
+        done.blanketConfirmation === "allowed" && clean && deliveryPassed && replayRefusesComplete && noOptIn && expired.restrictedCopy === false;
       return {
         mode: "synthetic", status: passed && slackAdapter?.status !== "partial" ? "ok" : "partial",
         blanketConfirmation: passed ? "allowed" : "refused", fixtureRoundTrip: passed ? "passed" : "failed",
         sources: done.sources.map(({ id, status }) => ({ id, status })), externalDispatches: 0,
+        ...(website ? { downloadDelivery: deliveryPassed ? "passed" : "failed" } : {}),
         ...(relayAdapter ? { relayAdapter } : {}), ...(slackAdapter ? { slackModerationAdapter: slackAdapter } : {}),
       };
     });
@@ -356,11 +407,11 @@ export const commands = {
   }), { early: true }),
   receipt,
   template,
-  "upload-export": upload,
   draft,
   "mail-status": mail,
+  "delivery-status": deliveryStatus,
   "authorize-replay": authorizeReplay,
   replay,
-  expire: phase([], (flow) => flow.expire(), { early: true }),
+  expire,
   "synthetic-check": syntheticCheck,
 };

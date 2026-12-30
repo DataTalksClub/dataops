@@ -32,6 +32,7 @@ import {
 import type { LambdaEvent } from '../types';
 import { loadAttachments, missingAttachment } from './attachments';
 import { syncOutboxBacklogTask } from './backlogTask';
+import { erasureDeliveryProblem } from './erasureDelivery';
 import {
   ATTENTION_STATUSES,
   MAX_SEND_ATTEMPTS,
@@ -99,6 +100,8 @@ function isDoNotContact(record: Record<string, unknown> | null | undefined): boo
  */
 export async function preSendProblem(client: DynamoDBDocumentClient, item: EmailQueueItem): Promise<SendProblem | null> {
   const { content } = item;
+  const erasureProblem = await erasureDeliveryProblem(item);
+  if (erasureProblem) return erasureProblem;
   const missing = await missingAttachment(client, item);
   if (missing) return missing;
   if (!OUTBOX_SENDERS.has(content.from)) {

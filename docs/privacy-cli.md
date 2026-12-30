@@ -183,15 +183,36 @@ Rules the flow enforces:
   by a fresh read.
 - Do-not-readd suppression entries survive erasure and replay. Replay never
   restores a subscription and brings contacts back with delivery disabled.
-- The reply goes through the email queue in the original Gmail thread with an
-  HTML and plain-text body, the verified address as the only recipient and the
-  export attached as a private Task file. The case key deduplicates the draft,
-  the owner approves the exact revision and `mail-status` refuses content that
-  differs from the case. The template is fixed in code and a live draft is
-  refused until its digest is recorded as agreed.
+- After `receipt --confirm-complete`, run `dataops erasure draft --case-dir DIR
+  --task TASK-ID --thread GMAIL-MESSAGE-ID --subject ORIGINAL-SUBJECT`. Load a
+  website API credential scoped to `privacy.erasure.delivery` into `DTC_TOKEN`
+  through the authorized operator environment. The command stores the reviewed
+  export as an encrypted private website case file, verifies the recipient link, and queues
+  the original-thread reply to the verified address. Both bodies contain the
+  fixed template and a download link. The case key deduplicates retries.
+- Run `mail-status` before approving the exact queue revision, then use the
+  authorized queue send route and read back the send using `mail-status`.
+  Live draft preparation requires the agreed template digest.
+  The sender verifies the link again before dispatch. The delivery limit is 20 MiB.
+- The link is a credential. The website stores its SHA-256 digest and keeps the
+  ciphertext available until the case-copy deadline, seven days from export for
+  The website can open the encrypted file only with the token from the link.
+  live cases. Opening the link shows the filename and size. Clicking Download
+  submits a POST and records its time. Request restore records a request for the
+  operator to review under the SOP. Supported synthetic sources replay from the
+  original sealed recovery copy.
+- Run `delivery-status` with the same case directory to read download times,
+  restore requests and expiry evidence into the case record. `expire` removes
+  the local payloads due for expiry and calls the website expiry operation. The
+  website worker also clears expired bytes and digests independently.
 
 `dataops erasure synthetic-check --synthetic --retention-seconds 60` exercises
-the whole flow against a disposable fixture, and deployment runs it.
+the core flow against a disposable fixture, and deployment runs it. To include
+the website delivery round trip, run `dataops privacy synthetic-check --synthetic
+--retention-seconds 10 --delivery-origin http://127.0.0.1:PORT --json` with a
+disposable local website and its synthetic operator credential. This verifies
+the draft, file bytes, repeat download audit, restore request, replay, and
+expiry. No mail is queued.
 
 ## Slack moderation poller adapter
 

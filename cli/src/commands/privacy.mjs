@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { syntheticCheck as erasureSyntheticCheck } from "./erasure.mjs";
 import { join } from "node:path";
 import { AuthError, UsageError } from "../errors.mjs";
 import { openStore } from "../privacy/case-store.mjs";
@@ -19,7 +20,7 @@ export const help = `dataops privacy <command> --synthetic [--json]
   replay --case-dir DIR --approval DIGEST --key-file FILE
   expire --case-dir DIR
   restore-drill --case-dir DIR
-  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL] [--relay-adapter EXECUTABLE] [--slack-moderation]
+  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL] [--relay-adapter EXECUTABLE] [--slack-moderation] [--delivery-origin http://127.0.0.1:PORT]
   slack-moderation --operation synthetic-check --retention-seconds SECONDS
   slack-moderation --operation init --case-dir DIR --retention-seconds SECONDS
   slack-moderation --operation preview|verify|expire --case-dir DIR
@@ -152,12 +153,15 @@ async function liveHealth(rawUrl) {
 }
 
 async function syntheticCheck(args, io) {
-  synthetic(args, ["retentionSeconds", "url", "relayAdapter", "slackModeration"]);
+  synthetic(args, ["retentionSeconds", "url", "relayAdapter", "slackModeration", "deliveryOrigin"]);
   if (args.slackModeration !== undefined && args.slackModeration !== true) {
     throw new UsageError("Pass --slack-moderation as a flag.");
   }
   const seconds = retention(args);
   const live = args.url === undefined ? null : await liveHealth(required(args, "url", "Pass a DataOps HTTPS portal URL."));
+  const delivery = args.deliveryOrigin === undefined ? null : await erasureSyntheticCheck({
+    _: [], json: true, synthetic: true, retentionSeconds: args.retentionSeconds, deliveryOrigin: args.deliveryOrigin,
+  }, io);
   const parent = mkdtempSync(join(tmpdir(), "dataops-privacy-"));
   const root = join(parent, "case");
   const now = Date.now();
@@ -201,16 +205,18 @@ async function syntheticCheck(args, io) {
         contact?.deliveryDisabled === true && db.relay.subscriptionHistory.length === 0 &&
         expired.restrictedCopy === false;
       return {
-        mode: "synthetic", status: passed && live !== false && slackAdapter?.status !== "partial" ? "ok" : "partial",
+        mode: "synthetic", status: passed && live !== false && delivery?.status !== "partial" && slackAdapter?.status !== "partial" ? "ok" : "partial",
         coverageStatus: "partial", fixtureRoundTrip: passed ? "passed" : "failed",
         deployedPortalHealth: live === null ? "unchecked" : live ? "passed" : "failed",
         externalDispatches: 0,
+        ...(delivery ? { downloadDelivery: delivery.downloadDelivery } : {}),
         ...(relayAdapter ? { relayAdapter } : {}),
         ...(slackAdapter ? { slackModerationAdapter: slackAdapter } : {}),
       };
     });
     if (!args.json) {
       io.print(`Synthetic round trip ${result.fixtureRoundTrip}. Deployed portal health ${result.deployedPortalHealth}.`);
+      if (result.downloadDelivery) io.print(`Download delivery ${result.downloadDelivery}.`);
       if (result.relayAdapter) io.print(`Relay adapter round trip ${result.relayAdapter.status}.`);
       if (result.slackModerationAdapter) io.print(`Slack moderation adapter round trip ${result.slackModerationAdapter.status}.`);
     }

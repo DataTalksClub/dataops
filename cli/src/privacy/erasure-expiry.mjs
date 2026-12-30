@@ -31,7 +31,15 @@ export function removeLiveCaseCopy(root, caseId, expiresAt, now = Date.now()) {
   const state = JSON.parse(readFileSync(join(root, "operator", "case.json"), "utf8"));
   if (state.mode !== "live" || state.caseId !== caseId ||
       (state.plan?.copyExpiresAt && state.plan.copyExpiresAt !== expiresAt)) return false;
-  for (const [folder, filename] of [["recipient", "data.json"], ["recipient", "staged.json"], ["operator", "website-export.tmp.json"], ["restricted", "snapshot.json"], ["restricted", "website-dispatch.json"]]) {
+  const files = [
+    ["recipient", "data.json"],
+    ["recipient", "staged.json"],
+    ["operator", "website-export.tmp.json"],
+    ["operator", "pending-download-mail.json"],
+    ["restricted", "snapshot.json"],
+    ["restricted", "website-dispatch.json"],
+  ];
+  for (const [folder, filename] of files) {
     const directory = join(root, folder);
     try {
       unlinkSync(join(directory, filename));

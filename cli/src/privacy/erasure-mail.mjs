@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 /** The operator must record the owner's agreement to this wording before a live draft. */
 export const templateVersion = 4;
-export const agreedTemplateDigest = null;
+export const agreedTemplateDigest = "c20e99b5a815cb755345ef7a5fe4903f6b0c8dbfabcef818967eb0cb7085500c";
 
 const lines = {
   subject: "Re: {SUBJECT}",
