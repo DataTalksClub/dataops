@@ -15,8 +15,8 @@ test('publication rejects malformed templates before any mutation and protects e
 });
 test('path identity validates new files and renames; ordinary SOP markdown remains valid',async()=>{
  const {store,publication}=syntheticKnowledge({'content/sop.md':'# SOP\nUse <NAME> as an example'});
- await assert.rejects(()=>store.publish([{path:'content/example/templates/mail.md',bytes:'# Missing template'}],publication.revision,'actor','Create'),/fenced body/);
- await assert.rejects(()=>store.publish([{path:'content/example/templates/mail.md',sourcePath:'content/sop.md'}],publication.revision,'actor','Rename'),/fenced body/);
+ await assert.rejects(()=>store.publish([{path:'content/example/templates/mail.md',bytes:'---\nid: template.example.mail\n---\n# Missing template'}],publication.revision,'actor','Create'),/fenced body/);
+ await assert.rejects(()=>store.publish([{path:'content/example/templates/mail.md',sourcePath:'content/sop.md'}],publication.revision,'actor','Rename'),/missing or invalid frontmatter/);
  const saved=await store.publish([{path:'content/sop.md',bytes:'# SOP\nNo template table needed'}],publication.revision,'actor','Edit');
  assert.ok(saved.entries['content/sop.md']);
 });
