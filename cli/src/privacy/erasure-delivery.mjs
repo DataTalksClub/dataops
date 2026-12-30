@@ -23,7 +23,7 @@ export function buildMail(state, { thread, originalSubject, fileId }) {
 }
 
 function requireDeliverable(state, store, { live, agreed }) {
-  if (!state.completedAt) throw new FlowError("scope_unresolved_or_unconfirmed");
+  if (!state.completedAt || state.pendingTaskNote) throw new FlowError("scope_unresolved_or_unconfirmed");
   if (state.mail?.sentAt) throw new FlowError("already_sent");
   if (live && agreed !== templateDigest()) throw new FlowError("template_not_agreed");
   if (!store.exists("recipient", "receipt.md") || !store.exists("recipient", "data.json")) throw new FlowError("receipt_or_export_missing");

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createReadStream, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthError, ConflictError, UsageError } from "../errors.mjs";
@@ -14,11 +15,18 @@ import { agreedTemplateDigest, templateDigest, templatePreview } from "../privac
 import { relayAdapterCheck } from "../privacy/relay.mjs";
 import { slackModeration } from "../privacy/slack-moderation.mjs";
 import { uploadFile } from "./tasks.mjs";
+import { get as getSecret } from "./secrets.mjs";
+import { resolveTaskId } from "../shortIds.mjs";
+import { executeErasureRun } from "../privacy/erasure-run.mjs";
 
 export const summary = "Verified personal-data erasure for one person: discover, export, erase, verify, reply";
 export const help = `dataops erasure <command> [--json]
 
-Case phases (run in this order; each prints identifier-free output)
+Run the verified case through export, approval, erasure and verification
+  run --case-dir DIR --task TASK-ID --key-file FILE [--verification-ref REF --subject-stdin]
+      [--approval DIGEST | --prepare-only] [--backup-manifest FILE] [--certificates-handled] [--prior-evidence FILE]
+
+Case phases (each prints identifier-free output)
   open --case-dir DIR --request-ref REF --verification-ref REF (--synthetic --retention-seconds N | --live --subject-stdin)
   discover --case-dir DIR
   export --case-dir DIR                       writes recipient/data.json and prints the approval digest
@@ -47,6 +55,8 @@ Exit 7 means the case is partial: some source is uncovered, blocked or failed.
 `;
 
 const messages = {
+  erasure_task_binding_mismatch: "The private case is bound to another Task, verified subject or verification reference.",
+  invalid_source_evidence: "Prior evidence must reference an existing note on the owning Task and a valid source disposition.",
   case_dir_inside_checkout: "Use a private case directory outside every git checkout.",
   explicit_retention_required: "Pass an explicit positive --retention-seconds.",
   live_retention_fixed: "Live erasure case retention is fixed at seven days.",
@@ -118,7 +128,12 @@ async function safely(work) {
 function show(args, io, result) {
   if (!args.json) {
     io.print(`Erasure case ${result.mode}: ${result.status}. Blanket confirmation ${result.blanketConfirmation}.`);
-    for (const source of result.sources ?? []) io.print(`  ${source.id}: ${source.status}${source.reason ? ` (${source.reason})` : ""}`);
+    for (const source of result.sources ?? []) {
+      io.print(`  ${source.id}: ${source.status}${source.reason ? ` (${source.reason})` : ""}${source.requestId ? ` [${source.requestIdKind} ID ${source.requestId}]` : ""}${source.evidenceRef ? ` [evidence ${source.evidenceRef}]` : ""}${source.verifiedAt ? ` [${source.verifiedAt}]` : ""}${source.priorExportRequired ? " [reviewed prior export unavailable]" : ""}`);
+    }
+    if (result.blocked) io.print(`  Run stopped at ${result.blocked}.`);
+    if (result.taskNoteId) io.print(`  Task note ${result.taskNoteId} recorded and read back in ${result.elapsedMs} ms.`);
+    if (result.evidenceStatus) io.print(`  Task note: ${result.evidenceStatus}. Resume the same case to retry recording it.`);
   }
   return result;
 }
@@ -152,6 +167,59 @@ async function open(args, io) {
     requestRef: need(args, "requestRef", "Pass --request-ref."), verificationRef: need(args, "verificationRef", "Pass --verification-ref."),
   }));
   return show(args, io, inProgress(result));
+}
+
+async function run(args, io) {
+  guard(args, ["caseDir", "task", "keyFile", "verificationRef", "subjectStdin", "approval", "prepareOnly", "backupManifest", "certificatesHandled", "priorEvidence"]);
+  if (args.prepareOnly && args.approval !== undefined) throw new UsageError("Choose --prepare-only or --approval.");
+  const root = caseDir(args);
+  const key = readKey(need(args, "keyFile", "Pass a separately stored --key-file."));
+  const api = apiFor(args);
+  const taskId = await resolveTaskId(api, need(args, "task", "Pass the owning --task id."));
+  const verificationRef = optionalString(args, "verificationRef");
+  if ((args.subjectStdin === true) !== Boolean(verificationRef)) throw new UsageError("Supply --verification-ref and --subject-stdin together when opening a verified case.");
+  const email = args.subjectStdin === true ? readFileSync(0, "utf8").trim() : undefined;
+  const evidenceFile = optionalString(args, "priorEvidence");
+  let prior = [];
+  if (evidenceFile) {
+    const info = lstatSync(evidenceFile);
+    if (!info.isFile() || (process.platform !== "win32" && (info.mode & 0o077))) throw new UsageError("Prior evidence must be a regular private file.");
+    try { prior = JSON.parse(readFileSync(evidenceFile, "utf8")); } catch { throw new UsageError("Prior evidence must contain valid JSON."); }
+    if (!Array.isArray(prior) || prior.some((entry) => !entry || typeof entry.source !== "string" || typeof entry.evidenceRef !== "string")) {
+      throw new UsageError("Prior evidence must contain an array of source dispositions and Task note IDs.");
+    }
+  }
+  let dtcAuthError;
+  let token = process.env.DTC_TOKEN;
+  if (!token) {
+    try {
+      const credential = await getSecret({ _: ["website-production.orin-dtc-privacy-token"], field: "token", json: true }, io);
+      token = credential.value;
+    } catch (error) {
+      dtcAuthError = `website_credential_${Number.isSafeInteger(error.status) ? error.status : "unavailable"}`;
+    }
+  }
+  const result = await safely(() => executeErasureRun(root, {
+    api, taskId, verificationRef, email, prior, key, prepareOnly: args.prepareOnly === true,
+    flowOptions: {
+      backupManifest: optionalString(args, "backupManifest"), certificatesHandled: args.certificatesHandled === true,
+      dtcEnv: { ...process.env, DTC_URL: "https://datatalks.club", ...(token ? { DTC_TOKEN: token } : {}) }, dtcAuthError,
+    },
+    async approve(prepared) {
+      if (args.approval !== undefined) return need(args, "approval", "Pass the exact --approval digest.");
+      const input = createReadStream("/dev/tty");
+      const prompt = createInterface({ input, output: process.stderr, terminal: false });
+      try {
+        return (await prompt.question(`Review ${join(root, "recipient", "data.json")} and the scope in operator/preview.json.\nType the approved digest ${prepared.approval} to erase: `)).trim();
+      } catch {
+        throw new FlowError("approval_terminal_unavailable");
+      } finally {
+        prompt.close();
+        input.destroy();
+      }
+    },
+  }));
+  return show(args, io, result);
 }
 
 async function receipt(args, io) {
@@ -275,6 +343,7 @@ async function syntheticCheck(args, io) {
 }
 
 export const commands = {
+  run,
   open,
   discover: phase([], (flow) => flow.discover(), { early: true }),
   export: phase([], (flow) => flow.export(), { early: true }),

@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { readFileSync, unlinkSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Source adapters for `dataops erasure`.
@@ -13,9 +16,10 @@ import { spawnSync } from "node:child_process";
  */
 
 export class SourceError extends Error {
-  constructor(code) {
+  constructor(code, requestId) {
     super(code);
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -182,71 +186,143 @@ export function syntheticAdapters(store, email) {
 /* Live sources. Real data only ever flows through these.              */
 /* ------------------------------------------------------------------ */
 
-function runDtc(bin, args, input, timeout = 120_000) {
-  // The address goes to stdin, never to argv or the environment.
-  const child = spawnSync(bin, args, { input, encoding: "utf8", timeout, maxBuffer: 4 * 1024 * 1024, env: process.env });
-  if (child.error) throw new SourceError(child.error.code === "ENOENT" ? "dtc_cli_missing" : "dtc_cli_unavailable");
-  let body = null;
-  try {
-    body = JSON.parse(child.stdout);
-  } catch {
-    // The CLI prints JSON on success; anything else is not trusted or echoed.
-  }
-  return { status: child.status, body };
-}
-
+const opaque = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/;
+const errorCode = /^[a-z][a-z0-9_-]{0,95}$/;
 const isCounts = (value) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.values(value).every((count) => Number.isSafeInteger(count) && count >= 0);
+const canonicalCounts = (counts) => JSON.stringify(Object.entries(counts).filter(([, count]) => count > 0).sort());
 
-/**
- * The website's own exact-email erasure commands (`dtc privacy erasure|cmp`).
- * They count, delete and verify but have no recipient export, so the flow
- * reports the source as blocked rather than deleting what it cannot hand over.
- */
-export function dtcAdapter({ id, label, group, email, bin = process.env.DATAOPS_DTC_BIN || "dtc", binPrefix = [], backupManifest, certificatesHandled }) {
-  const base = [...binPrefix, "privacy", group];
+function runSource(bin, args, input, failure, { hiddenPrompts = false, env = process.env } = {}) {
+  // Click hidden prompts prefer /dev/tty. Detach the child so they read the pipe.
+  const child = spawnSync(hiddenPrompts ? "setsid" : bin, hiddenPrompts ? ["--wait", bin, ...args] : args, {
+    input, encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env,
+  });
+  const stdout = child.stdout?.trim() ?? "";
+  const start = stdout.indexOf("{");
+  let body;
+  try { body = JSON.parse(stdout.slice(start)); } catch { /* A subprocess may fail without JSON. */ }
+  if (body && (child.status === 0 || (hiddenPrompts && child.status === 1 && body.verified === false))) return body;
+  const stderr = child.stderr ?? "";
+  let structured = body;
+  try { structured ??= JSON.parse(stderr); } catch { /* Click reports API errors as text. */ }
+  const code = structured?.error?.code ?? structured?.error ?? stderr.match(/^Error: ([a-z0-9_-]+):/m)?.[1];
+  const requestId = structured?.error?.request_id ?? structured?.request_id ?? stderr.match(/\[request_id=([a-zA-Z0-9_.:-]+)\]/)?.[1];
+  // Keep the provider's machine-readable error and tracing ID. Free-form
+  // subprocess output can contain the address, tokens, or the recipient copy.
+  const fallback = child.error?.code ? `${failure}_${child.error.code.toLowerCase()}` : failure;
+  throw new SourceError(typeof code === "string" && errorCode.test(code) ? code : fallback,
+    typeof requestId === "string" && opaque.test(requestId) ? requestId : undefined);
+}
+
+/** Website's scoped service route. The provider enforces the export and backup gates again on apply. */
+export function dtcAdapter({ id = "website", label = "Website database", email,
+  bin = process.env.DATAOPS_DTC_BIN || "dtc", binPrefix = [], backupManifest, certificatesHandled,
+  root, dtcEnv = process.env, dtcAuthError, hiddenPrompts = true }) {
+  const call = (verb, flags = [], input = email) => {
+    if (dtcAuthError) throw new SourceError(dtcAuthError);
+    return runSource(bin, [...binPrefix, "privacy", "erasure", verb, ...flags], `${input}\n`, `dtc_${verb}_failed`, { hiddenPrompts, env: dtcEnv });
+  };
+  const preview = () => {
+    const body = call("preview");
+    if (!isCounts(body.counts)) throw new SourceError("dtc_invalid_preview");
+    return body;
+  };
+  const exportRecords = () => {
+    const file = join(root, "operator", "website-export.tmp.json");
+    try { unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    try {
+      const metadata = call("export", ["--output", file]);
+      const bytes = readFileSync(file);
+      if (sha(bytes) !== metadata.sha256 || typeof metadata.export_token !== "string") throw new SourceError("dtc_invalid_export");
+      const document = JSON.parse(bytes);
+      if (!document.records || typeof document.records !== "object" || Array.isArray(document.records)) throw new SourceError("dtc_invalid_export");
+      return { records: document.records, exportToken: metadata.export_token };
+    } finally {
+      try { unlinkSync(file); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+  };
   return {
     id, label, mode: "live", canRestore: false,
-    discover() {
-      const { status, body } = runDtc(bin, [...base, "preview"], `${email}\n`);
-      if (status !== 0 || !isCounts(body?.counts)) throw new SourceError("dtc_preview_failed");
-      return { counts: body.counts };
-    },
-    export() {
-      throw new SourceError("export_unavailable");
-    },
-    recovery() {
-      // Recovery is the verified pre-apply backup that dtc requires, not a DataOps snapshot.
-      return null;
-    },
-    erase() {
+    discover() { return { counts: preview().counts }; },
+    export: exportRecords,
+    recovery() { return null; },
+    erase({ records, counts, beforeDispatch, resumeDispatch }) {
       if (!backupManifest) throw new SourceError("backup_manifest_required");
-      const { status, body } = runDtc(bin, [...base, "preview"], `${email}\n`);
-      if (status !== 0 || typeof body?.preview_token !== "string" || !isCounts(body?.counts)) throw new SourceError("dtc_preview_failed");
-      const args = [...base, "apply", "--confirm", "--backup-manifest", backupManifest, ...(certificatesHandled ? ["--certificates-handled"] : [])];
-      const applied = runDtc(bin, args, `${email}\n${body.preview_token}\n`);
-      if (applied.status !== 0) throw new SourceError("dtc_apply_failed");
-      return { safeguardsPreserved: true };
+      let dispatch = resumeDispatch;
+      if (!dispatch) {
+        const { records: current, exportToken } = exportRecords();
+        const fresh = preview();
+        if (sha(JSON.stringify(current)) !== sha(JSON.stringify(records)) || canonicalCounts(fresh.counts) !== canonicalCounts(counts)) {
+          throw new SourceError("source_changed");
+        }
+        if (typeof fresh.preview_token !== "string" || /[\r\n]/.test(fresh.preview_token + exportToken)) throw new SourceError("dtc_invalid_tokens");
+        dispatch = { previewToken: fresh.preview_token, exportToken, certificatesHandled: certificatesHandled === true };
+        beforeDispatch(dispatch);
+      }
+      call("apply", ["--confirm", "--backup-manifest", backupManifest,
+        ...(dispatch.certificatesHandled ? ["--certificates-handled"] : [])], `${email}\n${dispatch.previewToken}\n${dispatch.exportToken}`);
     },
     verify() {
-      const { status, body } = runDtc(bin, [...base, "verify"], `${email}\n`);
-      if (!body || typeof body.verified !== "boolean") throw new SourceError("dtc_verify_failed");
-      return { absent: status === 0 && body.verified === true, counts: body.counts ?? {}, safeguardsPreserved: true, controlUnchanged: true };
+      const body = call("verify");
+      if (typeof body.verified !== "boolean" || !isCounts(body.counts)) throw new SourceError("dtc_invalid_verify");
+      return { absent: body.verified && total(body.counts) === 0, counts: body.counts, safeguardsPreserved: true, controlUnchanged: true };
     },
   };
 }
 
-/** Sources whose owners have not shipped a real-mode adapter. The flow records why. */
-export function unavailableLiveSource(id, label, reason) {
-  const fail = () => { throw new SourceError(reason); };
-  return { id, label, mode: "live", canRestore: false, discover: fail, export: fail, recovery: fail, erase: fail, verify: fail };
+const liveSources = [
+  ["relay", "Relay contacts, deliveries and mail"],
+  ["mailchimp", "Mailchimp"],
+  ["external-slack", "Slack workspace and provider"],
+  ["slack-moderation", "Slack moderation poller"],
+  ["slack-moderation-archive", "Slack moderation central archive"],
+  ["luma", "Luma"],
+  ["dataops", "DataOps portal data"],
+  ["backups", "Retained snapshots and backups"],
+  ["legacy-cmp", "Legacy CMP and shutdown archive"],
+];
+
+/** Contract for owner-provided exact-subject source tooling. No shell is involved. */
+function operatorSource(id, label, email, bin) {
+  const mailchimp = id === "mailchimp" && !bin;
+  const invoke = (phase, payload) => {
+    if (mailchimp) return runSource(process.execPath, [fileURLToPath(new URL("./erasure-mailchimp.mjs", import.meta.url)), phase],
+      JSON.stringify({ email, ...payload }), `mailchimp_${phase}_failed`);
+    if (!bin) throw new SourceError(id === "legacy-cmp" ? "cmp_disposition_required" : "live_adapter_unavailable");
+    if (!isAbsolute(bin)) throw new SourceError("adapter_executable_must_be_absolute");
+    return runSource(bin, [phase], JSON.stringify({ email, ...payload }), `${id}_${phase}_failed`);
+  };
+  return {
+    id, label, mode: "live", canRestore: false, supportsPartialRetry: mailchimp,
+    discover() {
+      const result = invoke("preview");
+      if (!isCounts(result.counts)) throw new SourceError("invalid_adapter_counts");
+      return result;
+    },
+    export() {
+      const result = invoke("export");
+      if (!result.records || typeof result.records !== "object") throw new SourceError("invalid_adapter_export");
+      return result;
+    },
+    // These are provider operations. Recovery must be handled under the provider's policy.
+    recovery() { return null; },
+    erase({ idempotencyKey, records, counts, beforeDispatch }) {
+      beforeDispatch();
+      return invoke("erase", { idempotencyKey, records, counts });
+    },
+    verify() {
+      const result = invoke("verify");
+      if (typeof result.absent !== "boolean" || !isCounts(result.counts) || result.safeguardsPreserved !== true ||
+          result.controlUnchanged !== true || result.absent !== (total(result.counts) === 0)) throw new SourceError("invalid_adapter_verification");
+      return result;
+    },
+  };
 }
 
 export function liveAdapters(email, options = {}) {
   return [
-    dtcAdapter({ id: "website", label: "Website database", group: "erasure", email, ...options }),
-    unavailableLiveSource("relay", "Relay contacts, deliveries and mail", "real_mode_not_enabled_by_owner"),
-    unavailableLiveSource("slack-moderation", "Slack moderation poller", "real_mode_not_enabled_by_owner"),
-    dtcAdapter({ id: "legacy-cmp", label: "Retained legacy CMP database", group: "cmp", email, ...options }),
+    dtcAdapter({ email, ...options }),
+    ...liveSources.map(([id, label]) => operatorSource(id, label, email, id === "legacy-cmp" ? undefined :
+      options.sourceBins?.[id] ?? process.env[`DATAOPS_ERASURE_${id.replaceAll("-", "_").toUpperCase()}_BIN`])),
   ];
 }

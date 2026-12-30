@@ -10,6 +10,8 @@ import test from "node:test";
 import { fakePortal, isolateConfig } from "./helpers.mjs";
 import { openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
+import { executeErasureRun } from "../src/privacy/erasure-run.mjs";
+import { mailchimp } from "../src/privacy/erasure-mailchimp.mjs";
 import { draftMail, mailStatus, uploadExport } from "../src/privacy/erasure-delivery.mjs";
 import { removeLiveCaseCopy, scheduleCaseExpiry } from "../src/privacy/erasure-expiry.mjs";
 import {
@@ -176,14 +178,31 @@ function fakeDtc(parent, { exportable = false } = {}) {
   const script = join(parent, "fake-dtc.mjs");
   const log = join(parent, "dtc.log");
   writeFileSync(script, `
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 const args = process.argv.slice(2);
 const input = readFileSync(0, "utf8");
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, lines: input.split("\\n").length - 1 }) + "\\n");
 const [, group, verb] = args;
-if (verb === "preview") console.log(JSON.stringify({ counts: group === "cmp" ? {} : { accounts: 1, registrations: 2 }, preview_token: "tok" }));
-else if (verb === "apply") console.log(JSON.stringify({ deleted_counts: { accounts: 1 } }));
-else if (verb === "verify") { console.log(JSON.stringify({ verified: ${exportable ? "true" : "false"}, counts: {} })); process.exit(${exportable ? 0 : 1}); }
+const erased = ${JSON.stringify(join(parent, "applied"))};
+const counts = () => existsSync(erased) ? { accounts: 0, registrations: 0 } : { accounts: 1, registrations: 2 };
+if (verb === "preview") console.log(JSON.stringify({ counts: counts(), preview_token: "tok" }));
+else if (verb === "export") {
+  if (!${exportable}) {
+    console.error("Error: permission_denied: refused for real@person.test [request_id=provider-request-1]");
+    process.exit(1);
+  }
+  const data = JSON.stringify({ records: { accounts: [{ email: input.trim() }] } });
+  writeFileSync(args[args.indexOf("--output") + 1], data, { mode: 0o600 });
+  console.log(JSON.stringify({ sha256: createHash("sha256").update(data).digest("hex"), export_token: "exported" }));
+} else if (verb === "apply") {
+  if (input.split("\\n").slice(1, 3).join(":") !== "tok:exported") process.exit(2);
+  writeFileSync(erased, "applied");
+  console.log(JSON.stringify({ deleted_counts: { accounts: 1 } }));
+} else if (verb === "verify") {
+  console.log(JSON.stringify({ verified: existsSync(erased), counts: counts() }));
+  process.exit(existsSync(erased) ? 0 : 1);
+}
 `);
   return { script, log };
 }
@@ -192,17 +211,21 @@ test("live website adapter passes the address on stdin only and applies with a b
   const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-test-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const { script, log } = fakeDtc(parent, { exportable: true });
-  const adapter = dtcAdapter({ id: "website", label: "Website", group: "erasure", email: "real@person.test", bin: process.execPath, binPrefix: [script], backupManifest: "m.json" });
-  assert.deepEqual(adapter.discover().counts, { accounts: 1, registrations: 2 });
-  assert.throws(() => adapter.export(), { code: "export_unavailable" });
-  adapter.erase();
+  const root = join(parent, "case");
+  openCase(root, { mode: "live", email: "real@person.test", requestRef: "r", verificationRef: "v" });
+  const adapter = dtcAdapter({ root, email: "real@person.test", bin: process.execPath, binPrefix: [script], backupManifest: "m.json" });
+  const { counts } = adapter.discover();
+  assert.deepEqual(counts, { accounts: 1, registrations: 2 });
+  const { records } = adapter.export();
+  assert.deepEqual(records, { accounts: [{ email: "real@person.test" }] });
+  adapter.erase({ records, counts, beforeDispatch() {} });
   assert.equal(adapter.verify().absent, true);
   const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(calls.every(({ args }) => !args.join(" ").includes("person.test")));
   const apply = calls.find(({ args }) => args.includes("apply"));
   assert.deepEqual(apply.args.slice(-3), ["--confirm", "--backup-manifest", "m.json"]);
-  assert.equal(apply.lines, 2);
-  assert.throws(() => dtcAdapter({ id: "website", label: "Website", group: "erasure", email: "x@y.test", bin: process.execPath, binPrefix: [script] }).erase(), { code: "backup_manifest_required" });
+  assert.equal(apply.lines, 3);
+  assert.throws(() => dtcAdapter({ email: "x@y.test" }).erase({}), { code: "backup_manifest_required" });
 });
 
 test("a live case tracks sources it cannot export or reach and never erases them", (t) => {
@@ -216,11 +239,13 @@ test("a live case tracks sources it cannot export or reach and never erases them
   const byId = Object.fromEntries(found.sources.map((entry) => [entry.id, entry]));
   assert.equal(byId.website.status, "found");
   assert.equal(byId.relay.status, "uncovered");
-  assert.equal(byId["slack-moderation"].reason, "real_mode_not_enabled_by_owner");
-  assert.equal(byId["legacy-cmp"].status, "none_found");
+  assert.equal(byId["slack-moderation"].reason, "live_adapter_unavailable");
+  assert.equal(byId["legacy-cmp"].reason, "cmp_disposition_required");
   const prepared = flow.export();
   assert.equal(prepared.sources.find(({ id }) => id === "website").status, "export_blocked");
-  assert.equal(prepared.sources.find(({ id }) => id === "website").reason, "export_unavailable");
+  assert.equal(prepared.sources.find(({ id }) => id === "website").reason, "permission_denied");
+  assert.equal(prepared.sources.find(({ id }) => id === "website").requestId, "provider-request-1");
+  assert.ok(!readFileSync(log, "utf8").includes('"cmp"'));
   const key = randomBytes(32);
   const erased = flow.erase({ approval: prepared.approval, key });
   assert.equal(erased.status, "partial");
@@ -228,6 +253,76 @@ test("a live case tracks sources it cannot export or reach and never erases them
   assert.ok(!readFileSync(log, "utf8").includes('"apply"'), "nothing may be applied without an export");
   assert.throws(() => flow.receipt({ confirmComplete: true }), { code: "scope_unresolved" });
   assert.doesNotMatch(JSON.stringify([found, prepared, erased]), /person\.test/);
+});
+
+test("one command records partial outcomes, resumes without replaying website apply, and records verified zero and CMP disposition", async (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-run-test-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const { script, log } = fakeDtc(parent, { exportable: true });
+  const root = join(parent, "case");
+  const zeroAdapter = join(parent, "zero.mjs");
+  writeFileSync(zeroAdapter, `#!/usr/bin/env node
+if (!["preview", "verify"].includes(process.argv[2])) process.exit(2);
+console.log(JSON.stringify({ counts: { matches: 0 }, absent: true, safeguardsPreserved: true, controlUnchanged: true }));`, { mode: 0o700 });
+  const task = { id: "case-task", instructionDocId: "sop.internal-admin.privacy.process-personal-data-erasure", version: 1, notesLog: [{ id: "cmp-proof", text: "Decommission recorded." }] };
+  const api = {
+    get: async () => task,
+    post: async (_route, { note, expectedVersion }) => {
+      assert.equal(expectedVersion, task.version++);
+      task.notesLog.push({ id: `note-${task.version}`, text: note });
+      if (task.version === 2) throw new Error("lost note acknowledgement");
+    },
+  };
+  let interrupt = true;
+  const run = {
+    api, taskId: task.id, email: "real@person.test", verificationRef: "approved-origin", key: randomBytes(32),
+    prior: [{ source: "legacy-cmp", status: "decommissioned", evidenceRef: "cmp-proof" }],
+    flowOptions: {
+      bin: process.execPath, binPrefix: [script], backupManifest: "backup-manifest", scheduleExpiry() {},
+      afterErase(id) { if (id === "website" && interrupt) { interrupt = false; throw new Error("lost apply acknowledgement"); } },
+    },
+    approve: ({ approval }) => approval,
+  };
+  const partial = await executeErasureRun(root, run);
+  assert.equal(partial.status, "partial");
+  assert.equal(partial.taskNoteId, "note-2");
+  assert.equal(partial.sources.find(({ id }) => id === "website").status, "failed");
+  assert.match(task.notesLog[1].text, /relay: uncovered; error live_adapter_unavailable; attempt ID/);
+  assert.doesNotMatch(task.notesLog[1].text, /person\.test/);
+  assert.equal(openStore(root).read("recipient", "data.json").sources.website.accounts.length, 1);
+  const sourceBins = Object.fromEntries(partial.sources.filter(({ id }) => !["website", "legacy-cmp"].includes(id)).map(({ id }) => [id, zeroAdapter]));
+  const complete = await executeErasureRun(root, { ...run, flowOptions: { ...run.flowOptions, sourceBins } });
+  assert.equal(complete.blanketConfirmation, "allowed");
+  assert.equal(complete.taskNoteId, "note-3");
+  assert.match(task.notesLog[2].text, /website: erased_verified; verified .*readback/);
+  assert.match(task.notesLog[2].text, /relay: none_found; verified .*readback/);
+  assert.match(task.notesLog[2].text, /legacy-cmp: decommissioned; prior Task evidence cmp-proof/);
+  assert.equal(readFileSync(log, "utf8").split('"apply"').length - 1, 1);
+});
+
+test("Mailchimp only retries audience members still present and verifies a fresh read of every audience", async () => {
+  const email = "person@example.invalid";
+  const members = new Set(["one", "two"]);
+  const deleted = [];
+  const fetchImpl = async (url, { method }) => {
+    const [, , route, id] = new URL(url).pathname.split("/");
+    assert.equal(route, "lists");
+    if (!id) return Response.json({ lists: [{ id: "one" }, { id: "two" }, { id: "three" }], total_items: 3 });
+    if (method === "POST") {
+      assert.ok(new URL(url).pathname.endsWith("/actions/delete-permanent"));
+      assert.ok(members.delete(id));
+      deleted.push(id);
+      if (id === "one") throw new Error("acknowledgement lost");
+      return new Response(null, { status: 204 });
+    }
+    return members.has(id) ? Response.json({ email_address: email, list_id: id, status: "unsubscribed" }) : new Response(null, { status: 404 });
+  };
+  const auth = { token: "fixture-us1", fetchImpl };
+  const { records } = await mailchimp("export", { email }, auth);
+  await assert.rejects(mailchimp("erase", { email, records }, auth), { code: "mailchimp_network_failed" });
+  await mailchimp("erase", { email, records }, auth);
+  assert.deepEqual(deleted, ["one", "two"]);
+  assert.equal((await mailchimp("verify", { email }, auth)).absent, true);
 });
 
 test("live export queues deletion before writing and keeps both local payloads for exactly seven days", (t) => {

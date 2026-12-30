@@ -24,14 +24,14 @@ export function scheduleCaseExpiry(root, caseId, expiresAt, run = spawnSync) {
   }
 }
 
-/** The queued worker only removes the two case payloads, and is safe to retry. */
+/** The queued worker only removes export and recovery payloads, and is safe to retry. */
 export function removeLiveCaseCopy(root, caseId, expiresAt, now = Date.now()) {
   const deadline = Date.parse(expiresAt);
   if (!Number.isFinite(deadline) || now < deadline) return false;
   const state = JSON.parse(readFileSync(join(root, "operator", "case.json"), "utf8"));
   if (state.mode !== "live" || state.caseId !== caseId ||
       (state.plan?.copyExpiresAt && state.plan.copyExpiresAt !== expiresAt)) return false;
-  for (const [folder, filename] of [["recipient", "data.json"], ["restricted", "snapshot.json"]]) {
+  for (const [folder, filename] of [["recipient", "data.json"], ["recipient", "staged.json"], ["operator", "website-export.tmp.json"], ["restricted", "snapshot.json"], ["restricted", "website-dispatch.json"]]) {
     const directory = join(root, folder);
     try {
       unlinkSync(join(directory, filename));

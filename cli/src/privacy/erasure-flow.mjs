@@ -16,7 +16,7 @@ import {
 
 export const syntheticSubject = "privacy-drill@example.invalid";
 
-const resolved = new Set(["none_found", "erased_verified", "retained_disposition", "excluded"]);
+const resolved = new Set(["none_found", "erased_verified", "retained_disposition", "excluded", "decommissioned"]);
 const forbiddenKey = /(secret|token|password|credential|api[_-]?key|hash|salt|session)/i;
 const emailPattern = /[^\s@"'<>]+@[^\s@"'<>]+\.[^\s@"'<>]+/g;
 
@@ -86,45 +86,93 @@ export function openCase(root, { mode, email, requestRef, verificationRef, reten
   };
   if (mode === "synthetic") store.write("operator", "fixture.json", seedFixture(state.subject.email));
   for (const adapter of adaptersFor(state, store, {})) state.sources[adapter.id] = { label: adapter.label, status: "pending" };
-  for (const source of untrackedSources) {
+  for (const source of mode === "synthetic" ? untrackedSources : []) {
     state.sources[source.id] = { label: source.label, status: source.status, reason: source.reason };
   }
   store.write("operator", "case.json", state);
   return summary(state);
 }
 
-export function openFlow(root, { clock = Date.now, afterErase = () => {}, scheduleExpiry = scheduleCaseExpiry, ...options } = {}) {
+export function openFlow(root, { clock = Date.now, afterErase = () => {}, scheduleExpiry = scheduleCaseExpiry, alreadyLocked = false, ...options } = {}) {
   const store = openStore(root);
 
   function run(work) {
-    return store.locked(() => {
+    const operation = () => {
       const state = store.read("operator", "case.json");
-      const adapters = adaptersFor(state, store, options);
+      const adapters = adaptersFor(state, store, { ...options, root });
+      if (state.mode === "live") {
+        for (const { id, label } of adapters) {
+          if (!state.sources[id] || state.sources[id].status === "excluded") state.sources[id] = { label, status: "pending" };
+        }
+        if (state.sources["legacy-cmp"].status === "none_found" && !state.sources["legacy-cmp"].evidenceRef) {
+          state.sources["legacy-cmp"].status = "pending";
+        }
+      }
       const now = clock();
       const audit = (event, source) => state.audit.push({ at: new Date(now).toISOString(), event, ...(source ? { source } : {}) });
       const persist = () => store.write("operator", "case.json", state);
       return work({ state, adapters, now, audit, persist });
-    });
+    };
+    return alreadyLocked ? operation() : store.locked(operation);
   }
 
   const find = (adapters, id) => adapters.find((adapter) => adapter.id === id);
 
+  function readExport(plan) {
+    // A crash between committing a plan and publishing its recipient copy can
+    // be recovered only from the staged file bound to that exact plan.
+    if (store.exists("recipient", "staged.json")) {
+      const staged = store.read("recipient", "staged.json");
+      if (digest(staged) === plan.exportHash) store.write("recipient", "data.json", staged);
+      store.remove("recipient", "staged.json");
+    }
+    if (!store.exists("recipient", "data.json")) throw new FlowError("prepared_export_missing_or_changed");
+    const data = store.read("recipient", "data.json");
+    if (digest(data) !== plan.exportHash) throw new FlowError("prepared_export_missing_or_changed");
+    return data;
+  }
+
+  function failed(entry, error, fallback, status = "failed") {
+    entry.status = status;
+    entry.reason = error instanceof SourceError || error instanceof FlowError ? error.code : fallback;
+    entry.requestId = (error instanceof SourceError ? error.requestId : undefined) ?? randomUUID();
+    entry.requestIdKind = error instanceof SourceError && error.requestId ? "provider" : "attempt";
+  }
+
+  function verified(entry, status, check, now, id) {
+    if (!check.absent) throw new SourceError("presence_after_erase");
+    if (check.safeguardsPreserved === false) throw new SourceError("do_not_readd_safeguard_lost");
+    if (check.controlUnchanged === false) throw new SourceError("unrelated_records_changed");
+    entry.status = status;
+    entry.verifiedAt = new Date(now).toISOString();
+    entry.verificationCounts = check.counts;
+    delete entry.reason;
+    delete entry.requestId;
+    delete entry.requestIdKind;
+    if (id === "relay" && status === "erased_verified") entry.retained = [{ name: "do-not-readd suppression", note: "Suppression was verified after erasure." }];
+  }
+
   return {
-    discover() {
-      return run(({ state, adapters, audit, persist }) => {
-        if (state.plan) throw new FlowError("discover_after_export");
+    discover({ resume = false, skip = new Set() } = {}) {
+      return run(({ state, adapters, now, audit, persist }) => {
+        if (state.plan && !resume) throw new FlowError("discover_after_export");
         const counts = {};
         for (const adapter of adapters) {
           const entry = state.sources[adapter.id];
-          if (resolved.has(entry.status) && entry.status !== "none_found") continue;
+          if (skip.has(adapter.id) || resolved.has(entry.status) || (state.plan?.scope.includes(adapter.id) && !(["source_changed", "stale_export", "stale_preview"].includes(entry.reason) && !entry.dispatchKey))) continue;
           try {
             const found = adapter.discover();
             entry.counts = found.counts;
-            entry.status = Object.values(found.counts).some((count) => count > 0) ? "found" : "none_found";
-            delete entry.reason;
+            if (Object.values(found.counts).some((count) => count > 0)) {
+              entry.status = "found";
+              delete entry.reason;
+              delete entry.requestId;
+              delete entry.requestIdKind;
+            } else {
+              verified(entry, "none_found", adapter.verify(), now, adapter.id);
+            }
           } catch (error) {
-            entry.status = error instanceof SourceError && error.code === "real_mode_not_enabled_by_owner" ? "uncovered" : "failed";
-            entry.reason = error instanceof SourceError ? error.code : "discovery_failed";
+            failed(entry, error, "discovery_failed", ["live_adapter_unavailable", "cmp_disposition_required"].includes(error.code) ? "uncovered" : "failed");
           }
           counts[adapter.id] = entry.counts;
           audit("discovered", adapter.id);
@@ -135,45 +183,49 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
       });
     },
 
-    export() {
+    export({ resume = false, carried = {}, skip = new Set() } = {}) {
       return run(({ state, adapters, now, audit, persist }) => {
-        if (state.plan) throw new FlowError("export_already_prepared");
-        if (Object.values(state.sources).some((entry) => entry.status === "pending")) throw new FlowError("discover_first");
-        const exported = {};
+        const previous = state.plan;
+        if (previous && !resume) throw new FlowError("export_already_prepared");
+        if (previous?.copyExpiresAt && Date.parse(previous.copyExpiresAt) <= now) throw new FlowError("case_copy_expiry_unavailable");
+        if (Object.entries(state.sources).some(([id, entry]) => entry.status === "pending" && !skip.has(id))) throw new FlowError("discover_first");
+        const copyExpiresAt = state.mode === "live" ? previous?.copyExpiresAt ?? new Date(now + liveRetentionSeconds * 1000).toISOString() : undefined;
+        // Schedule cleanup before any provider export can put a temporary copy on disk.
+        if (copyExpiresAt && !previous) scheduleExpiry(root, state.caseId, copyExpiresAt);
+        const exported = previous ? readExport(previous).sources : {};
+        const planCounts = { ...previous?.counts };
+        for (const [id, records] of Object.entries(carried)) {
+          assertSubjectOnly(records, state.subject.email);
+          exported[id] = records;
+        }
         for (const adapter of adapters) {
           const entry = state.sources[adapter.id];
-          if (entry.status !== "found") continue;
+          if (skip.has(adapter.id) || entry.status !== "found") continue;
           try {
             const { records } = adapter.export();
             assertSubjectOnly(records, state.subject.email);
             exported[adapter.id] = records;
+            planCounts[adapter.id] = entry.counts;
             entry.status = "exported";
           } catch (error) {
-            entry.status = "export_blocked";
-            entry.reason = error instanceof SourceError || error instanceof FlowError ? error.code : "export_failed";
+            failed(entry, error, "export_failed", "export_blocked");
           }
           audit("export_attempted", adapter.id);
         }
         const data = { format: 2, mode: state.mode, verifiedIdentity: { email: state.subject.email }, sources: exported };
-        const scope = Object.keys(exported);
-        const plan = {
-          scope, exportHash: digest(data),
-          counts: Object.fromEntries(scope.map((id) => [id, state.sources[id].counts])),
-        };
+        const scope = adapters.filter(({ id }) => Object.hasOwn(planCounts, id)).map(({ id }) => id);
+        const plan = { ...previous, scope, exportHash: digest(data), counts: planCounts, ...(copyExpiresAt ? { copyExpiresAt } : {}) };
         plan.approval = digest([state.caseId, plan.scope, plan.counts, plan.exportHash]);
-        if (state.mode === "live") {
-          plan.copyExpiresAt = new Date(now + liveRetentionSeconds * 1000).toISOString();
-          scheduleExpiry(root, state.caseId, plan.copyExpiresAt);
-          state.retentionSeconds = liveRetentionSeconds;
-        }
-        store.write("recipient", "data.json", data);
+        if (previous?.approval !== plan.approval) delete plan.approvedAt;
+        store.write("recipient", "staged.json", data);
+        state.plan = plan;
+        audit("export_prepared");
+        persist();
+        readExport(plan);
         store.write("recipient", "inventory.md", [
           "# Personal data inventory", "", "Open data.json for the machine-readable records.", "",
           ...scope.flatMap((id) => Object.entries(plan.counts[id]).map(([name, count]) => `- ${state.sources[id].label} / ${name}. ${count} record(s).`)), "",
         ].join("\n"));
-        state.plan = plan;
-        audit("export_prepared");
-        persist();
         const blanket = blanketStatus(state);
         store.write("operator", "preview.json", { approval: plan.approval, scope, counts: plan.counts, unresolved: blanket.unresolved });
         return { ...summary(state), approval: plan.approval };
@@ -187,10 +239,12 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
         if (state.mode === "live" && (!plan.copyExpiresAt || Date.parse(plan.copyExpiresAt) <= now)) {
           throw new FlowError("case_copy_expiry_unavailable");
         }
-        if (digest(store.read("recipient", "data.json")) !== plan.exportHash) throw new FlowError("prepared_export_missing_or_changed");
-        const binding = () => JSON.stringify([state.caseId, plan.approval, plan.expiresAt]);
+        const data = readExport(plan);
+        plan.approvedAt = new Date(now).toISOString();
+        const binding = () => JSON.stringify([state.caseId, plan.snapshotApproval ?? plan.approval, plan.expiresAt]);
         if (!plan.expiresAt) {
           plan.expiresAt = plan.copyExpiresAt ?? new Date(now + state.retentionSeconds * 1000).toISOString();
+          plan.snapshotApproval = plan.approval;
           const recovery = {};
           for (const id of plan.scope) {
             const payload = find(adapters, id).recovery();
@@ -200,38 +254,68 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
           store.write("restricted", "snapshot.json", { expiresAt: plan.expiresAt, ...seal(key, recovery, binding()) });
           audit("restricted_snapshot_sealed");
           persist();
-        } else if (store.exists("restricted", "snapshot.json")) {
+        } else {
+          if (!store.exists("restricted", "snapshot.json")) throw new FlowError("snapshot_expired_or_missing");
           unseal(key, store.read("restricted", "snapshot.json"), binding());
         }
-        for (const id of plan.scope) {
-          const adapter = find(adapters, id);
+        persist();
+        for (const adapter of adapters) {
+          const { id } = adapter;
           const entry = state.sources[id];
-          if (entry.status === "erased_verified") continue;
+          if (!plan.scope.includes(id) || resolved.has(entry.status) || entry.status === "export_blocked") continue;
           try {
-            const idempotencyKey = digest([state.caseId, id, plan.approval]);
-            const present = Object.values(adapter.discover().counts).some((count) => count > 0);
+            const idempotencyKey = entry.dispatchKey ?? digest([state.caseId, id, plan.approval]);
+            const { counts } = adapter.discover();
+            const present = Object.values(counts).some((count) => count > 0);
             if (present) {
-              if (digest(adapter.discover().counts) !== digest(plan.counts[id])) throw new SourceError("source_changed");
-              adapter.erase({ idempotencyKey });
+              const dispatchBinding = JSON.stringify([state.caseId, idempotencyKey, "website-apply"]);
+              const websiteRetry = entry.dispatchKey && id === "website";
+              if (!(entry.dispatchKey && adapter.supportsPartialRetry) && !websiteRetry && digest(counts) !== digest(plan.counts[id])) {
+                throw new SourceError("source_changed");
+              }
+              const resumeDispatch = websiteRetry ? unseal(key, store.read("restricted", "website-dispatch.json"), dispatchBinding) : undefined;
+              adapter.erase({ idempotencyKey, records: data.sources[id], counts, resumeDispatch, beforeDispatch(payload) {
+                if (payload) store.write("restricted", "website-dispatch.json", seal(key, payload, dispatchBinding));
+                entry.dispatchKey = idempotencyKey;
+                audit("erase_dispatched", id);
+                persist();
+              } });
               afterErase(id);
             }
-            const check = adapter.verify();
-            if (!check.absent) throw new SourceError("presence_after_erase");
-            if (check.safeguardsPreserved === false) throw new SourceError("do_not_readd_safeguard_lost");
-            if (check.controlUnchanged === false) throw new SourceError("unrelated_records_changed");
-            entry.status = "erased_verified";
-            entry.verifiedAt = new Date(now).toISOString();
-            delete entry.reason;
-            if (id === "relay") entry.retained = [{ name: "do-not-readd suppression", note: "A hashed entry is kept so the address is never added to a list again." }];
+            verified(entry, "erased_verified", adapter.verify(), now, id);
             audit("erase_verified", id);
           } catch (error) {
-            entry.status = "failed";
-            entry.reason = error instanceof SourceError ? error.code : "erase_or_verification_failed";
+            if (id === "website" && ["stale_export", "stale_preview"].includes(error.code)) delete entry.dispatchKey;
+            failed(entry, error, "erase_or_verification_failed");
             audit("erase_failed", id);
           }
           persist();
+          if (id === "website" && (resolved.has(entry.status) || !entry.dispatchKey) && store.exists("restricted", "website-dispatch.json")) {
+            store.remove("restricted", "website-dispatch.json");
+          }
         }
         return summary(state);
+      });
+    },
+
+    recordEvidence({ source, status, evidenceRef }) {
+      return run(({ state, now, audit, persist }) => {
+        const entry = state.sources[source];
+        if (!Object.hasOwn(state.sources, source) || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(evidenceRef) ||
+            !(source === "legacy-cmp" ? status === "decommissioned" : ["none_found", "erased_verified", "retained_disposition"].includes(status))) {
+          throw new FlowError("invalid_source_evidence");
+        }
+        const sameProof = entry.evidenceRef === evidenceRef && entry.status === status;
+        if (!sameProof && resolved.has(entry.status) && entry.verifiedAt) throw new FlowError("source_already_resolved");
+        if (status === "erased_verified" && !Object.hasOwn(readExport(state.plan).sources, source)) entry.priorExportRequired = true;
+        else delete entry.priorExportRequired;
+        if (!sameProof) Object.assign(entry, { status, evidenceRef, verifiedAt: new Date(now).toISOString() });
+        delete entry.reason;
+        delete entry.requestId;
+        delete entry.requestIdKind;
+        if (source === "legacy-cmp") delete state.sources["legacy-cmp-archive"];
+        audit("prior_source_evidence_recorded", source);
+        persist();
       });
     },
 
@@ -347,11 +431,13 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, schedu
 }
 
 function describe(entry) {
+  if (entry.priorExportRequired) return "deletion verified; the original recipient copy is still required.";
   const counts = entry.counts ? ` (${Object.values(entry.counts).reduce((sum, count) => sum + count, 0)} record(s))` : "";
   const retained = entry.retained?.length ? ` Retained: ${entry.retained.map(({ name, note }) => `${name} - ${note}`).join("; ")}` : "";
   switch (entry.status) {
     case "erased_verified": return `deleted and verified absent by an independent read${counts}.${retained}`;
     case "none_found": return "checked; no records for this person.";
+    case "decommissioned": return `decommissioned. Recorded evidence ${entry.evidenceRef}.`;
     case "excluded": return `excluded. ${entry.reason}`;
     case "retained_disposition": return `retained. ${entry.reason}`;
     default: return `UNRESOLVED (${entry.status}${entry.reason ? `: ${entry.reason}` : ""}).`;
@@ -360,9 +446,10 @@ function describe(entry) {
 
 export function blanketStatus(state) {
   const unresolved = Object.entries(state.sources)
-    .filter(([, entry]) => !resolved.has(entry.status))
-    .map(([source, entry]) => ({ source, status: entry.status, reason: entry.reason ?? null }));
-  return { allowed: unresolved.length === 0 && state.plan?.approval !== undefined, unresolved };
+    .filter(([, entry]) => !resolved.has(entry.status) || entry.priorExportRequired)
+    .map(([source, entry]) => ({ source, status: entry.priorExportRequired ? "export_blocked" : entry.status,
+      reason: entry.priorExportRequired ? "prior_export_required" : entry.reason ?? null }));
+  return { allowed: unresolved.length === 0 && (state.mode === "live" ? Boolean(state.plan?.approvedAt || state.completedAt) : state.plan?.approval !== undefined), unresolved };
 }
 
 /** Identifier-free view of the case, safe to print. */
@@ -375,6 +462,11 @@ export function summary(state) {
     sources: Object.entries(state.sources).map(([id, entry]) => ({
       id, status: entry.status, ...(entry.reason ? { reason: entry.reason } : {}),
       ...(entry.counts ? { records: Object.values(entry.counts).reduce((sum, count) => sum + count, 0) } : {}),
+      ...(entry.verifiedAt ? { verifiedAt: entry.verifiedAt } : {}),
+      ...(entry.verificationCounts ? { verificationCounts: entry.verificationCounts } : {}),
+      ...(entry.requestId ? { requestId: entry.requestId, requestIdKind: entry.requestIdKind } : {}),
+      ...(entry.evidenceRef ? { evidenceRef: entry.evidenceRef } : {}),
+      ...(entry.priorExportRequired ? { priorExportRequired: true } : {}),
       ...(entry.retained ? { retained: entry.retained.map(({ name }) => name) } : {}),
     })),
     unresolved: blanket.unresolved,

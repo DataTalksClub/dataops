@@ -107,20 +107,56 @@ contact export does not supply these guarantees.
 
 ## Per-person erasure flow (`dataops erasure`)
 
-`dataops erasure` is the reusable operator flow for one verified person. The
-SOP with the exact operator commands and handoff is in the private knowledge
-base; this section is the public-safe contract. A case moves through `open`,
-`discover`, `export`, `erase`, `status`, `retain`, `receipt` and the email
-commands, and every printed result is identifier-free.
+For a verified subject, use `dataops erasure run`. It reuses the same case,
+export approval, recovery copy and receipt as the individual operator phases.
+Open the restricted Task and follow the live SOP to verify the requester and
+approve the exact address and scope before running the command.
 
-| Source | Discover | Recipient export | Erase and independent verify | Replay |
-| --- | --- | --- | --- | --- |
-| Website | `dtc privacy erasure preview` (counts) | None. The website API has no export, so the source is tracked as `export_blocked` and is never erased by this flow | `dtc privacy erasure apply` and `verify`, behind a verified backup manifest | Not supported |
-| Legacy CMP database | `dtc privacy cmp preview` | None, same as Website | `dtc privacy cmp apply` and `verify` | Not supported |
-| Relay | Synthetic only | Synthetic only | Synthetic only. Real mode is `uncovered: real_mode_not_enabled_by_owner` | Synthetic only |
-| Slack moderation poller | Synthetic only | Synthetic only | Synthetic only. Real mode is `uncovered: real_mode_not_enabled_by_owner` | Synthetic only |
-| DataOps, final CMP shutdown dump, Slack moderation archive, external Slack | No adapter | None | None | None |
-| Mailchimp | Excluded by request | | | |
+```sh
+dataops erasure run --task TASK-ID --case-dir PRIVATE-DIR \
+  --verification-ref VERIFICATION-REF --subject-stdin --key-file PRIVATE-KEY \
+  --backup-manifest VERIFIED-WEBSITE-BACKUP < VERIFIED-SUBJECT-FILE
+```
+
+The first run reads one verified email from stdin. Keep the case directory
+and 32-byte key private and outside the checkout. The command previews and
+exports, then asks on the operator terminal for the exact approval digest.
+Review `recipient/data.json` and `operator/preview.json` before entering it.
+`--approval DIGEST` supplies a previously reviewed digest for the exact same
+export. A changed export requires a fresh approval. `--prepare-only` records
+source outcomes and stops at the approval gate. Resume with the same Task,
+case directory and key, omitting `--subject-stdin` and `--verification-ref`.
+The command records readbacks, unresolved errors and timing on the Task and
+exits 7 for a partial run. The confirmation is a separate operator action.
+
+| Source | Run behavior |
+| --- | --- |
+| Website | `dtc privacy erasure preview`, `export`, `apply`, and independent `verify` through the scoped website service credential. `apply` requires a current verified backup manifest. This is the first source erased. |
+| Mailchimp | With the authorized API key in `DATAOPS_ERASURE_MAILCHIMP_TOKEN`, checks every audience by exact address, exports member data, permanently deletes the approved member records and reads every audience back. |
+| Relay, Slack workspace, Slack moderation poller, Slack moderation archive, Luma, DataOps, backups | Uses the respective authorized operator adapter when installed. Missing coverage remains open. Relay verification must confirm the do-not-readd safeguard. |
+| Legacy CMP | No calls to CMP. Import the custodian's recorded decommissioning disposition. |
+
+Use `--prior-evidence PRIVATE-JSON` when carrying completed source work forward.
+The file is a private array with `source`, `status`, `evidenceRef` (the ID of an
+existing note on the Task), and optional `records` (the reviewed prior export
+for that source). Statuses are `erased_verified`, `none_found`,
+`retained_disposition` and `decommissioned` (legacy CMP only). If a previously
+erased source lacks its pre-erasure copy, the run preserves its readback and
+holds confirmation until that copy is provided. Import the file again with
+the `records` once they are available.
+
+Owner-provided adapters are configured with absolute executable paths in
+`DATAOPS_ERASURE_<SOURCE>_BIN` (uppercase, hyphens replaced with underscores).
+They receive the phase (`preview`, `export`, `erase`, or `verify`) as their only
+argument and an exact subject envelope as JSON on stdin. The successful JSON
+results contain `counts` for preview, `records` for export, and `absent`,
+`counts`, `safeguardsPreserved`, and `controlUnchanged` for verification. The
+`erase` envelope includes the reviewed `records` and `counts` plus a stable
+`idempotencyKey`. The adapter must check the exact reviewed selection before
+mutation, honor the key across retries and preserve independent suppression
+where applicable. Return a nonzero exit and `{"error":{"code":"CODE",
+"request_id":"ID"}}` on failure. DataOps records the provider code and request
+ID when supplied and generates an attempt ID when the provider supplies none.
 
 Rules the flow enforces:
 
@@ -129,7 +165,8 @@ Rules the flow enforces:
   opaque.
 - The recipient export is built from explicit allowlists and then checked: a
   credential-like field name or any email other than the subject's rejects it.
-- Erasure runs only for sources whose export was written. A source that cannot
+- Erasure runs only for sources whose export was written. Verified zero-match
+  sources resolve by independent readback. A retry skips verified sources. A source that cannot
   export, cannot be reached or fails is tracked (`uncovered`, `export_blocked`,
   `failed`) and blocks blanket confirmation. `retain` records an operator
   disposition with an opaque evidence reference. `receipt --confirm-complete`
@@ -137,9 +174,9 @@ Rules the flow enforces:
 - The restricted recovery snapshot is sealed with AES-256-GCM before the first
   mutation, expires, and is bound to the case and approval. Live case retention
   is fixed at seven days from export. Before writing the export, the CLI queues
-  a persisted `atd` job on the operator host that removes the local
-  `recipient/data.json` and `restricted/snapshot.json` at the first scheduled
-  minute on or after that deadline.
+  a persisted `atd` job on the operator host that removes the local export,
+  restricted snapshot and any temporary provider artifacts at the first
+  scheduled minute on or after that deadline.
   If the host cannot queue expiry, live export fails before writing the copy.
   `dataops erasure expire --case-dir DIR` can rerun local cleanup.
   Each mutation uses a case-bound idempotency key, and each source is verified
