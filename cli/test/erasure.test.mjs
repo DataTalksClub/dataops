@@ -310,10 +310,12 @@ test("the template must be agreed before a live draft, and renders HTML and plai
   const preview = templatePreview();
   assert.equal(preview.text, [
     "Hi,",
-    "We have deleted all your data from our systems. The attached file lists the data we held about you before the deletion.",
+    "We have deleted all your data from our systems. You can download the data we held about you here: <DOWNLOAD LINK>. The link works for 7 days.",
     "We keep a copy of this file for 7 days, in case you want your data restored. After those 7 days the copy is deleted too, and your data is completely gone from our systems.",
+    "If you also want to delete your Slack profile, please do it through Slack Support: https://slack.com/help/contact/delete-profile. We cannot delete it for you.",
     "Best,\nDataTalks.Club",
   ].join("\n\n"));
+  assert.match(preview.html, /here: &lt;DOWNLOAD LINK&gt;\. The link works for 7 days\./);
   assert.match(preview.html, /<\/p><p>We keep a copy of this file for 7 days/);
   assert.equal(preview.subject, "Re: {SUBJECT}");
   assert.equal(templateDigest().length, 64);
