@@ -25,12 +25,10 @@ interface ChannelTarget {
   fixed?: TypefullyPlatform[];
   /** Platforms a unit on this channel must always list: a list without them is refused. */
   required?: TypefullyPlatform[];
-  /** Characters per post where the shared text is cut into a thread, beyond THREAD_LIMITS. */
-  postLimits?: Partial<Record<TypefullyPlatform, number>>;
 }
 
-/** DataTalks.Club's X account posts threads of 280-character posts; Alexey's posts long ones. */
-const DTC_LIMITS: Partial<Record<TypefullyPlatform, number>> = { x: 280 };
+/** Confirmed X post caps, keyed by Typefully social set. */
+export const X_POST_LIMITS: Readonly<Partial<Record<string, number>>> = { '182343': 280 };
 
 export const TYPEFULLY_CHANNELS: Record<string, ChannelTarget> = {
   'alexey-social': {
@@ -38,8 +36,8 @@ export const TYPEFULLY_CHANNELS: Record<string, ChannelTarget> = {
   },
   'alexey-x': { socialSetId: '188312', choices: ['x'], defaults: ['x'] },
   'alexey-linkedin': { socialSetId: '188312', choices: ['linkedin'], defaults: ['linkedin'] },
-  'dtc-social': { socialSetId: '182343', choices: ['linkedin', 'x'], defaults: ['linkedin', 'x'], postLimits: DTC_LIMITS },
-  'dtc-x': { socialSetId: '182343', choices: ['x'], defaults: ['x'], postLimits: DTC_LIMITS },
+  'dtc-social': { socialSetId: '182343', choices: ['linkedin', 'x'], defaults: ['linkedin', 'x'] },
+  'dtc-x': { socialSetId: '182343', choices: ['x'], defaults: ['x'] },
   'dtc-linkedin': { socialSetId: '182343', choices: ['linkedin'], defaults: ['linkedin'] },
 };
 

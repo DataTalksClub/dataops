@@ -42,7 +42,6 @@ import {
   extractPublishedUrls,
   normalizeRemoteStatus,
   openTypefully,
-  postLimits,
   typefullySet,
   utcToBerlinDateTime,
   type TypefullyDraftRecord,
@@ -106,7 +105,7 @@ function localStructuredPosts(unit: PromoUnit, fallbackPlatforms: TypefullyPlatf
   const targetPlatforms = unit.platforms?.length ? orderPlatforms(unit.platforms) : fallbackPlatforms;
   if (!targetPlatforms.length) return null;
   try {
-    return platformPosts(localBody, targetPlatforms, postLimits(unit.channel));
+    return platformPosts(localBody, targetPlatforms);
   } catch {
     return null;
   }

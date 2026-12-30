@@ -53,8 +53,8 @@ test("every platform without its own text gets the shared text, adapted and cut 
   const long = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} ${"word ".repeat(18).trim()}.`).join("\n\n");
   const thread = platformPosts(post, "threads", long);
   assert.ok(thread.length > 1 && thread.every((item) => item.length <= 500));
-  // DataTalks.Club's X posts are 280 characters; Alexey's can be long.
-  assert.ok(platformPosts({ channel: "dtc-social" }, "x", long).length > 1);
+  // Preserve X copy boundaries so the preview matches what the backend validates.
+  assert.deepEqual(platformPosts({ channel: "dtc-social" }, "x", long), [long.trim()]);
   assert.equal(platformPosts(post, "x", long).length, 1);
   assert.equal(composeCopy({ shared: "S", own: { threads: ["T"] }, platforms: ["linkedin", "x", "threads"] }), "LinkedIn\nS\n\nThreads\nT");
 });

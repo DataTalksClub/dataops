@@ -102,6 +102,7 @@ import {
   syncUnit,
   unitInput,
   unitOccasions,
+  validateSocialBody,
   updateCorrection,
   withApprovalFields,
   type PromoOccasion,
@@ -1131,6 +1132,7 @@ async function route(
       if (hold) { stuck.push({ ...row, reason: hold }); continue; }
       let at: string | null = null;
       try {
+        validateSocialBody(unit);
         at = typefullySchedule(unit, now);
       } catch (error) {
         if (!(error instanceof PromotionError)) throw error;

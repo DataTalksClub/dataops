@@ -8,10 +8,14 @@
  * them, or by `standalone:<uuid>` for launches without a Card.
  */
 
+import { PromotionError } from './error';
+import { assertXPostLengths, platformPosts } from './platformCopy';
 import { hasUnlinkedDtcBrand } from './brandMention';
 import { templateTypeFamily } from '../templates/typeFamily';
 import { createHash } from 'node:crypto';
-import { TYPEFULLY_CHANNELS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
+import { TYPEFULLY_CHANNELS, X_POST_LIMITS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
+
+export { PromotionError } from './error';
 
 export const PROMO_CHANNELS = [
   { id: 'alexey-x', label: "Alexey's X", typefully: true },
@@ -404,17 +408,6 @@ export interface PromoPlaybook {
   version: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export class PromotionError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'PromotionError';
-  }
 }
 
 const bad = (message: string, code = 'invalid') => new PromotionError(400, code, message);
@@ -849,7 +842,7 @@ export interface Actor {
   id: string;
 }
 
-export function validateSocialBody(unit: { channel: PromoChannel; body?: string }): void {
+export function validateSocialBody(unit: Pick<PromoUnit, 'channel' | 'body' | 'platforms'>): void {
   const social = TYPEFULLY_CHANNELS[unit.channel] || isShortsChannel(unit.channel)
     || unit.channel === 'alexey-substack' || unit.channel === 'youtube-community';
   if (social && unit.body && hasUnlinkedDtcBrand(unit.body)) {
@@ -857,6 +850,10 @@ export function validateSocialBody(unit: { channel: PromoChannel; body?: string 
       'Use @DataTalksClub or @[DataTalksClub](urn:li:organization:71802369) in social copy. Use an https:// URL when linking to datatalks.club.',
       'invalid_social_mention',
     );
+  }
+  const setId = TYPEFULLY_CHANNELS[unit.channel]?.socialSetId;
+  if (setId && X_POST_LIMITS[setId] && unit.body && unit.platforms?.includes('x')) {
+    assertXPostLengths(setId, platformPosts(unit.body, unit.platforms).x);
   }
 }
 
@@ -918,7 +915,7 @@ export function patchUnit(
     next.title = title;
   }
   if (body.body !== undefined) next.body = text(body.body, 'body');
-  if (body.body !== undefined || next.channel !== unit.channel) validateSocialBody(next);
+  if (body.body !== undefined || next.channel !== unit.channel || !samePlatforms(unit, next)) validateSocialBody(next);
   if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
   if (body.plannedTime !== undefined) {
     const time = text(body.plannedTime, 'plannedTime', 5);

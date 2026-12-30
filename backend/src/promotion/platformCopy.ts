@@ -14,9 +14,10 @@
  * platform may receive another platform's section or a heading line.
  */
 import { createHash } from 'node:crypto';
+import { parseTweet } from 'twitter-text';
 import { formatDtcMention } from './brandMention';
-import { PromotionError } from './model';
-import { THREAD_LIMITS, THREAD_PLATFORMS, orderPlatforms, type TypefullyPlatform } from './platforms';
+import { PromotionError } from './error';
+import { THREAD_LIMITS, THREAD_PLATFORMS, X_POST_LIMITS, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 const VARIANT_PLATFORMS: Record<string, TypefullyPlatform> = {
   linkedin: 'linkedin', x: 'x', twitter: 'x', threads: 'threads', substack: 'substack', bluesky: 'bluesky', mastodon: 'mastodon',
@@ -52,15 +53,26 @@ function splitThread(content: string): string[] {
 }
 
 const refuse = (message: string) => new PromotionError(409, 'ambiguous_platform_copy', message);
-/** Characters a post counts; with `linkWeight` a link counts that many (X counts every link as 23). */
-const chars = (text: string, linkWeight?: number) =>
-  Array.from(linkWeight ? text.replace(/https?:\/\/\S+/g, 'x'.repeat(linkWeight)) : text).length;
-/** Platforms that count a link as a fixed number of characters. */
-export const LINK_WEIGHTS: Record<string, number> = { x: 23 };
+const chars = (text: string) => Array.from(text).length;
 
-/** Characters a post counts on `platform` (X counts every link as 23, the way t.co wraps it). */
+/** Count X's weighted characters, including its shortened URL and emoji rules. */
 export function postLength(text: string, platform?: string): number {
-  return chars(text, platform ? LINK_WEIGHTS[platform] : undefined);
+  return platform === 'x' ? parseTweet(text).weightedLength : chars(text);
+}
+
+export function xPostOverages(setId: string, posts: readonly string[] = []) {
+  const limit = X_POST_LIMITS[setId];
+  if (limit === undefined) return [];
+  return posts.map((text, index) => ({ post: index + 1, length: postLength(text, 'x'), limit }))
+    .filter(({ length }) => length > limit);
+}
+
+export function assertXPostLengths(setId: string, posts?: readonly string[]): void {
+  const over = xPostOverages(setId, posts);
+  if (!over.length) return;
+  const detail = over.map(({ post, length }) => `post ${post} is ${length} characters`).join(', ');
+  throw new PromotionError(409, 'x_post_too_long',
+    `X has a ${over[0].limit}-character limit per post for Typefully social set ${setId} (${detail}). Shorten the copy or split it into explicit X thread posts.`);
 }
 
 /** The body as shared text plus each platform's own posts. Throws when it cannot be read one way only. */
@@ -102,12 +114,9 @@ export function parseCopy(body: string): {
 }
 
 /** Split text into posts of at most `limit` characters: at paragraphs, then sentences, then words.
- * Words are atomic: a token with no whitespace (a URL, a hashtag, a long word)
- * is never split in the middle, so a link always stays whole in one post. A
- * token longer than the limit therefore still overflows its post; callers
- * that must never send an over-long post (DTC X) refuse those afterwards. */
-export function threadPosts(text: string, limit: number, linkWeight?: number): string[] {
-  const count = (value: string) => chars(value, linkWeight);
+ * Keep words and URLs intact. A token can exceed the limit by itself. */
+export function threadPosts(text: string, limit: number): string[] {
+  const count = chars;
   const trimmed = text.trim();
   if (count(trimmed) <= limit) return trimmed ? [trimmed] : [];
   // Pieces that fit, each with the separator that joined it to the previous one.
@@ -144,7 +153,6 @@ export function threadPosts(text: string, limit: number, linkWeight?: number): s
 export function platformPosts(
   body: string,
   platforms: string[],
-  limits: Partial<Record<string, number>> = THREAD_LIMITS,
 ): Record<string, string[]> {
   const { shared, own, headings } = parseCopy(body);
   const foreign = headings.filter((platform) => !platforms.includes(platform));
@@ -153,9 +161,9 @@ export function platformPosts(
   }
   const out: Record<string, string[]> = {};
   for (const platform of platforms) {
-    const limit = limits[platform];
+    const limit = THREAD_LIMITS[platform as TypefullyPlatform];
     // A post over the platform's limit is cut into a thread, own text included.
-    const fit = (list: string[]) => (limit ? list.flatMap((post) => threadPosts(post, limit, LINK_WEIGHTS[platform])) : list);
+    const fit = (list: string[]) => (limit ? list.flatMap((post) => threadPosts(post, limit)) : list);
     const posts = own[platform as TypefullyPlatform]?.map((post) => formatDtcMention(post, platform));
     if (posts) {
       if (platforms.length === 1 && THREAD_PLATFORMS.has(platform as TypefullyPlatform) && shared) {
@@ -213,8 +221,7 @@ function sectionHeading(platform: TypefullyPlatform, index: number, count: numbe
 /**
  * The body for these per-platform posts: LinkedIn's text (or the first
  * platform's) is the shared text; a platform that says something else gets
- * its own section. A thread cut differently from the shared text is not
- * its own text.
+ * its own section. Preserve the boundaries of explicit X threads.
  */
 export function composeCopy(posts: Record<string, string[]>): string {
   const platforms = orderPlatforms(Object.keys(posts));
@@ -234,7 +241,7 @@ export function composeCopy(posts: Record<string, string[]>): string {
   const sections: string[] = [];
   for (const platform of platforms.slice(1)) {
     const list = posts[platform];
-    if (samePosts(list, [adaptShared(shared, platform)])) continue;
+    if ((platform !== 'x' || list.length === 1) && samePosts(list, [adaptShared(shared, platform)])) continue;
     list.forEach((post, index) => sections.push(`${sectionHeading(platform, index, list.length)}\n${post.trim()}`));
   }
   if (!sections.length) return shared;

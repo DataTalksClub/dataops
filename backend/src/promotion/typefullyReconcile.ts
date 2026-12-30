@@ -19,7 +19,7 @@ import { dtcMentionCount } from './brandMention';
 import { PromotionError, type PromoUnit } from './model';
 import { PLATFORM_LABELS, adaptShared, composeCopy, parseCopy, platformHashes, platformPosts, postsHash, samePosts } from './platformCopy';
 import { orderPlatforms, type TypefullyPlatform } from './platforms';
-import { draftPosts, postLimits, unitPosts, type TypefullyDraftRecord } from './typefully';
+import { draftPosts, unitPosts, type TypefullyDraftRecord } from './typefully';
 
 export interface DraftMerge {
   platforms: TypefullyPlatform[];
@@ -33,8 +33,8 @@ export interface DraftMerge {
   /** Platforms changed on both sides; nothing may be sent while there are any. */
   conflicts: TypefullyPlatform[];
   /**
-   * Platforms Typefully already holds with the same words (however a thread
-   * is cut or a link tagged): not sent, so Typefully keeps them exactly.
+   * Platforms whose words already match Typefully. X thread boundaries must
+   * also match so a split of an existing post is sent to Typefully.
    */
   unchanged: TypefullyPlatform[];
   /** The baseline once the draft holds `posts` (sent) or stays as Typefully has it (not sent). */
@@ -59,7 +59,7 @@ export function mergeDraft(current: PromoUnit, next: PromoUnit, record: Typefull
   // The first platform (LinkedIn when the post goes there) is where the shared text is written: it never just follows.
   const owner = orderPlatforms(next.platforms || [])[0];
   const followsShared = (platform: TypefullyPlatform) => platform !== owner && !after.own[platform] && !before?.own[platform];
-  const shared = (platform: TypefullyPlatform) => platformPosts(next.body || '', [platform], postLimits(next.channel))[platform];
+  const shared = (platform: TypefullyPlatform) => platformPosts(next.body || '', [platform])[platform];
   const all = orderPlatforms([...Object.keys(base), ...Object.keys(theirs), ...Object.keys(ours)]);
   const posts: Record<string, string[]> = {};
   const fromTypefully: TypefullyPlatform[] = [];
@@ -85,7 +85,9 @@ export function mergeDraft(current: PromoUnit, next: PromoUnit, record: Typefull
   }
   const platforms = orderPlatforms(Object.keys(posts));
   const unchanged = platforms.filter((platform) => theirs[platform]
-    && samePosts(theirs[platform], posts[platform])
+    && (platform === 'x'
+      ? theirs.x.length === posts.x.length && theirs.x.every((post, index) => samePosts([post], [posts.x[index]]))
+      : samePosts(theirs[platform], posts[platform]))
     && dtcMentionCount(theirs[platform], platform) === dtcMentionCount(posts[platform], platform));
   const held = Object.fromEntries(platforms.map((platform) => [platform, unchanged.includes(platform) ? theirs[platform] : posts[platform]]));
   return {

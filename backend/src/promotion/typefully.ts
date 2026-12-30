@@ -1,9 +1,9 @@
 import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
 import { loadPromotionImage } from './image';
-import { composeCopy, platformHashes, platformPosts, postLength } from './platformCopy';
+import { assertXPostLengths, composeCopy, platformHashes, platformPosts } from './platformCopy';
 import { PromotionError, validateSocialBody, type PromoChannel, type PromoImage, type PromoTypefully, type PromoUnit } from './model';
-import { THREAD_LIMITS, TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
+import { TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, X_POST_LIMITS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 export const TYPEFULLY_SOCIAL_SETS = ['188312', '182343'] as const;
 
@@ -13,41 +13,11 @@ export const typefullySet = (channel: PromoChannel): string | undefined => TYPEF
 /** The platforms a unit of a Typefully channel goes to. */
 export const unitPlatforms = (unit: Pick<PromoUnit, 'platforms'>): TypefullyPlatform[] => unit.platforms || [];
 
-/** Characters per post where a platform of this channel cuts the shared text into a thread. */
-export const postLimits = (channel: PromoChannel): Partial<Record<string, number>> =>
-  ({ ...THREAD_LIMITS, ...(TYPEFULLY_CHANNELS[channel]?.postLimits || {}) });
-
-/** The DTC X account (set 182343) posts threads of 280-character posts; X rejects anything longer. */
-export const DTC_X_POST_LIMIT = 280;
-
-/**
- * What each platform of the unit posts. Throws a 409 for copy that cannot be split safely.
- *
- * On the DataTalksClub set (182343) every X post must fit 280 characters (links
- * count 23, the way t.co wraps them). A post that cannot be cut down — a token
- * with no whitespace longer than the limit — is refused with `x_post_too_long`
- * and never sent: every outbound path (Approve sync, promotion sync, push)
- * builds its payload here, so refusing here means no long X post can go out.
- * The LinkedIn text is never cut. Alexey's set (188312) has no X limit, so
- * long X posts stay allowed there.
- */
-export function unitPosts(unit: PromoUnit): Record<string, string[]> {
+/** Render the unit's explicit posts and reject any over the destination account's cap. */
+export function unitPosts(unit: PromoUnit, setId = typefullySet(unit.channel)): Record<string, string[]> {
   if (!unitPlatforms(unit).length) throw new PromotionError(409, 'no_platforms', `Promo unit ${unit.id} has no platforms to post to`);
-  const posts = platformPosts(unit.body || '', unitPlatforms(unit), postLimits(unit.channel));
-  if (typefullySet(unit.channel) === '182343' && posts.x) {
-    const over = posts.x
-      .map((post, index) => ({ index: index + 1, length: postLength(post, 'x') }))
-      .filter((post) => post.length > DTC_X_POST_LIMIT);
-    if (over.length) {
-      const detail = over.map((post) => `post ${post.index} is ${post.length} characters`).join(', ');
-      throw new PromotionError(
-        409,
-        'x_post_too_long',
-        `Promo unit ${unit.id} cannot be split into X posts of ${DTC_X_POST_LIMIT} characters or fewer (${detail}): ` +
-          'shorten the copy or give X its own shorter sections; nothing was sent to Typefully',
-      );
-    }
-  }
+  const posts = platformPosts(unit.body || '', unitPlatforms(unit));
+  if (setId) assertXPostLengths(setId, posts.x);
   return posts;
 }
 
@@ -380,9 +350,9 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
    * not reject an empty `platforms: {}` object with HTTP 422. The selected
    * images go on the lead post and other attachments stay on their posts.
    */
-  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = [], imageIds: string[] = [], current?: TypefullyDraftRecord) {
+  function copyPayload(unit: PromoUnit, setId: string, removed: string[] = [], skip: string[] = [], imageIds: string[] = [], current?: TypefullyDraftRecord) {
     validateSocialBody(unit);
-    const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
+    const posts = Object.fromEntries(Object.entries(unitPosts(unit, setId)).filter(([platform]) => !skip.includes(platform)));
     for (const [platform, list] of Object.entries(posts)) {
       if (current?.platforms?.[platform]?.posts?.slice(list.length).some((post) => post.media_ids?.length)) {
         throw new PromotionError(409, 'typefully_media_conflict', `The edit would remove a post with media on ${platform}; resolve it in Typefully first`);
@@ -480,10 +450,10 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
         if (!unit.approval) throw new PromotionError(409, 'not_approved', 'The post and its images must be approved before Typefully delivery');
         // Validate the copy before uploading any media.
         validateSocialBody(unit);
-        unitPosts(unit);
+        unitPosts(unit, setId);
       }
       const imageMedia = await Promise.all(images.map((image) => uploadImage(image, setId)));
-      const { payload, copyHashes } = copyPayload(unit, [], [], imageMedia.map((image) => image.id));
+      const { payload, copyHashes } = copyPayload(unit, setId, [], [], imageMedia.map((image) => image.id));
       const draft = await draftRequest('POST', setId, undefined, payload);
       if (draft?.status !== 'draft' || draft.scheduled_date) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm an unscheduled draft');
@@ -517,7 +487,19 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
       const current = hasImageMedia && (unit || at) ? await getDraft(setId, id) : undefined;
       if (current === null) throw new PromotionError(409, 'typefully_draft_missing', 'The Typefully draft carrying the images no longer exists');
       const expected = unit ? unitPlatforms(unit) : Object.entries(current?.platforms || {}).filter(([, entry]) => entry.enabled).map(([platform]) => platform);
-      const copy = unit ? copyPayload(unit, removed, hasImageMedia && current ? skip.filter((platform) => hasImages(current, platform, imageIds)) : skip, imageIds, current) : null;
+      const copy = unit ? copyPayload(unit, setId, removed, hasImageMedia && current ? skip.filter((platform) => hasImages(current, platform, imageIds)) : skip, imageIds, current) : null;
+      // Time-only updates and skipped platforms keep the copy that Typefully already holds.
+      if (at && X_POST_LIMITS[setId] && !copy?.payload.platforms?.x) {
+        const retained = current ?? await getDraft(setId, id);
+        if (!retained?.platforms) {
+          throw new PromotionError(409, 'typefully_draft_unverified', `Could not verify X copy for Typefully draft ${id} before scheduling`);
+        }
+        const x = retained.platforms.x;
+        if (x?.enabled && !Array.isArray(x.posts)) {
+          throw new PromotionError(409, 'typefully_draft_unverified', `Could not verify X copy for Typefully draft ${id} before scheduling`);
+        }
+        if (x?.enabled) assertXPostLengths(setId, x.posts?.map((post) => post.text || ''));
+      }
       let verifiedDraft: TypefullyDraftRecord | null | undefined = current;
       if (hasImageMedia && copy && (copy.payload.platforms || current?.draft_title !== unit?.title)) {
         // Verify the exact media in an inert draft before any publish time is sent.

@@ -32,13 +32,12 @@ const CHANNELS = {
   "alexey-social": { choices: ["linkedin", "x", "threads", "substack"], defaults: ["linkedin", "x", "threads", "substack"], fixed: ["threads", "substack"] },
   "alexey-x": { choices: ["x"], defaults: ["x"] },
   "alexey-linkedin": { choices: ["linkedin"], defaults: ["linkedin"] },
-  "dtc-social": { choices: ["linkedin", "x"], defaults: ["linkedin", "x"], limits: { x: 280 } },
-  "dtc-x": { choices: ["x"], defaults: ["x"], limits: { x: 280 } },
+  "dtc-social": { choices: ["linkedin", "x"], defaults: ["linkedin", "x"] },
+  "dtc-x": { choices: ["x"], defaults: ["x"] },
   "dtc-linkedin": { choices: ["linkedin"], defaults: ["linkedin"] },
 };
 const THREAD_LIMITS = { threads: 500, bluesky: 300, mastodon: 500 };
 const THREAD_PLATFORMS = new Set(["x", "threads", "bluesky", "mastodon"]);
-const LINK_WEIGHTS = { x: 23 };
 
 const order = (platforms) => TYPEFULLY_PLATFORMS.filter((platform) => platforms.includes(platform));
 
@@ -118,11 +117,10 @@ export function parseCopy(body) {
   return { shared, own };
 }
 
-const chars = (text, weight) => Array.from(weight ? text.replace(/https?:\/\/\S+/g, "x".repeat(weight)) : text).length;
+const count = (text) => Array.from(text).length;
 
-/** Split text into posts of at most `limit` characters: at paragraphs, then sentences, then words. */
-export function threadPosts(text, limit, weight) {
-  const count = (value) => chars(value, weight);
+/** Split text at paragraphs, then sentences, then words. */
+export function threadPosts(text, limit) {
   const trimmed = String(text ?? "").trim();
   if (count(trimmed) <= limit) return trimmed ? [trimmed] : [];
   const pieces = [];
@@ -174,9 +172,9 @@ export function adaptShared(text, platform) {
 /** The posts `platform` gets from this body: its own section, or the shared text (cut into a thread where it must be). */
 export function platformPosts(unit, platform, body = unit?.body) {
   const { shared, own } = parseCopy(body);
-  const limit = CHANNELS[unit?.channel]?.limits?.[platform] ?? THREAD_LIMITS[platform];
+  const limit = THREAD_LIMITS[platform];
   // A post over the platform's limit is cut into a thread, own text included.
-  const fit = (list) => (limit ? list.flatMap((post) => threadPosts(post, limit, LINK_WEIGHTS[platform])) : list);
+  const fit = (list) => (limit ? list.flatMap((post) => threadPosts(post, limit)) : list);
   return fit(own[platform] || [adaptShared(shared, platform)]);
 }
 
