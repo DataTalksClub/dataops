@@ -667,3 +667,31 @@ approvals in place of approvals that lived only in chat.
   coverage gaps (no-posts, late-start, not-needed), copy with date shift,
   playbook application, import and sync.
 - Unit tests mock Typefully requests. Production smoke checks use throwaway unscheduled drafts and delete them afterward.
+
+### DTC X queue check
+
+The per-account X caps live in `X_POST_LIMITS` in
+`backend/src/promotion/platforms.ts`. On the DTC set (182343), use explicit
+`X thread 1`, `X thread 2` sections when the X copy needs more than one post.
+DataOps measures each post using X's weighted character count and rejects a
+post over the cap when saving new copy or sending it to Typefully.
+
+Run the queue check from the repository root with the authenticated DataOps
+and Dapier CLIs on PATH and the repository's npm dependencies installed:
+
+```sh
+node --import tsx backend/scripts/check-dtc-x-queue.ts
+```
+
+Run it during the promotion queue review and after scheduling directly in
+Typefully. It reads DataOps units awaiting publication and Dapier's paginated
+Typefully scheduled list, including any planned drafts with a future slot.
+The check reads draft details so each actual X post is measured separately.
+It leaves a deduplicated comment on any matching DataOps unit and writes
+the **DTC X queue report** to `.tmp/reports/dtc-x-queue.json` (or to a path
+passed as the first argument). The report is also the flag location for a
+Typefully draft with no matching unit. It contains IDs, times, lengths, scan
+counts and read or recording failures. The command exits 0 for a clean scan,
+1 for length flags, and 2 for incomplete checks. It only uses read commands
+against Typefully. The separate operator command can cover Typefully's native
+queue without running the repository's two-way reconciliation.
