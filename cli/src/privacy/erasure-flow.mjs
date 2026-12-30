@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createStore, openStore, seal, unseal } from "./case-store.mjs";
+import { liveRetentionSeconds, removeLiveCaseCopy, scheduleCaseExpiry } from "./erasure-expiry.mjs";
 import {
   SourceError, liveAdapters, seedFixture, sha, syntheticAdapters, untrackedSources,
 } from "./erasure-adapters.mjs";
@@ -65,6 +66,10 @@ function adaptersFor(state, store, options) {
 
 export function openCase(root, { mode, email, requestRef, verificationRef, retentionSeconds, now = Date.now() }) {
   if (mode !== "synthetic" && mode !== "live") throw new FlowError("invalid_mode");
+  if (mode === "live") {
+    if (retentionSeconds !== undefined && retentionSeconds !== liveRetentionSeconds) throw new FlowError("live_retention_fixed");
+    retentionSeconds = liveRetentionSeconds;
+  }
   if (!Number.isSafeInteger(retentionSeconds) || retentionSeconds <= 0) throw new FlowError("explicit_retention_required");
   if (!requestRef || !verificationRef || /@/.test(requestRef) || /@/.test(verificationRef)) {
     throw new FlowError("opaque_case_references_required");
@@ -88,7 +93,7 @@ export function openCase(root, { mode, email, requestRef, verificationRef, reten
   return summary(state);
 }
 
-export function openFlow(root, { clock = Date.now, afterErase = () => {}, ...options } = {}) {
+export function openFlow(root, { clock = Date.now, afterErase = () => {}, scheduleExpiry = scheduleCaseExpiry, ...options } = {}) {
   const store = openStore(root);
 
   function run(work) {
@@ -131,7 +136,7 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, ...opt
     },
 
     export() {
-      return run(({ state, adapters, audit, persist }) => {
+      return run(({ state, adapters, now, audit, persist }) => {
         if (state.plan) throw new FlowError("export_already_prepared");
         if (Object.values(state.sources).some((entry) => entry.status === "pending")) throw new FlowError("discover_first");
         const exported = {};
@@ -156,6 +161,11 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, ...opt
           counts: Object.fromEntries(scope.map((id) => [id, state.sources[id].counts])),
         };
         plan.approval = digest([state.caseId, plan.scope, plan.counts, plan.exportHash]);
+        if (state.mode === "live") {
+          plan.copyExpiresAt = new Date(now + liveRetentionSeconds * 1000).toISOString();
+          scheduleExpiry(root, state.caseId, plan.copyExpiresAt);
+          state.retentionSeconds = liveRetentionSeconds;
+        }
         store.write("recipient", "data.json", data);
         store.write("recipient", "inventory.md", [
           "# Personal data inventory", "", "Open data.json for the machine-readable records.", "",
@@ -174,10 +184,13 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, ...opt
       return run(({ state, adapters, now, audit, persist }) => {
         const { plan } = state;
         if (!plan || approval !== plan.approval) throw new FlowError("erase_not_authorized");
+        if (state.mode === "live" && (!plan.copyExpiresAt || Date.parse(plan.copyExpiresAt) <= now)) {
+          throw new FlowError("case_copy_expiry_unavailable");
+        }
         if (digest(store.read("recipient", "data.json")) !== plan.exportHash) throw new FlowError("prepared_export_missing_or_changed");
         const binding = () => JSON.stringify([state.caseId, plan.approval, plan.expiresAt]);
         if (!plan.expiresAt) {
-          plan.expiresAt = new Date(now + state.retentionSeconds * 1000).toISOString();
+          plan.expiresAt = plan.copyExpiresAt ?? new Date(now + state.retentionSeconds * 1000).toISOString();
           const recovery = {};
           for (const id of plan.scope) {
             const payload = find(adapters, id).recovery();
@@ -312,7 +325,13 @@ export function openFlow(root, { clock = Date.now, afterErase = () => {}, ...opt
     expire() {
       return run(({ state, now, audit, persist }) => {
         const snapshot = store.exists("restricted", "snapshot.json") ? store.read("restricted", "snapshot.json") : null;
-        if (snapshot && Date.parse(snapshot.expiresAt) <= now) {
+        const copyExpiresAt = state.plan?.copyExpiresAt;
+        if (copyExpiresAt) {
+          if ((snapshot || store.exists("recipient", "data.json")) && removeLiveCaseCopy(root, state.caseId, copyExpiresAt, now)) {
+            audit("case_copy_expired");
+            persist();
+          }
+        } else if (snapshot && Date.parse(snapshot.expiresAt) <= now) {
           store.remove("restricted", "snapshot.json");
           audit("snapshot_expired");
           persist();

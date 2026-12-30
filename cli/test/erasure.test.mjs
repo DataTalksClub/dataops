@@ -11,6 +11,7 @@ import { fakePortal, isolateConfig } from "./helpers.mjs";
 import { openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
 import { draftMail, mailStatus, uploadExport } from "../src/privacy/erasure-delivery.mjs";
+import { removeLiveCaseCopy, scheduleCaseExpiry } from "../src/privacy/erasure-expiry.mjs";
 import {
   approvalFor, assertSubjectOnly, openCase, openFlow, syntheticSubject,
 } from "../src/privacy/erasure-flow.mjs";
@@ -209,8 +210,8 @@ test("a live case tracks sources it cannot export or reach and never erases them
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const { script, log } = fakeDtc(parent);
   const root = join(parent, "case");
-  openCase(root, { mode: "live", email: "real@person.test", retentionSeconds: 60, requestRef: "r", verificationRef: "v" });
-  const flow = openFlow(root, { bin: process.execPath, binPrefix: [script], backupManifest: "m.json" });
+  openCase(root, { mode: "live", email: "real@person.test", requestRef: "r", verificationRef: "v" });
+  const flow = openFlow(root, { bin: process.execPath, binPrefix: [script], backupManifest: "m.json", scheduleExpiry() {} });
   const found = flow.discover();
   const byId = Object.fromEntries(found.sources.map((entry) => [entry.id, entry]));
   assert.equal(byId.website.status, "found");
@@ -229,13 +230,67 @@ test("a live case tracks sources it cannot export or reach and never erases them
   assert.doesNotMatch(JSON.stringify([found, prepared, erased]), /person\.test/);
 });
 
+test("live export queues deletion before writing and keeps both local payloads for exactly seven days", (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-expiry-test-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const root = join(parent, "case");
+  const { script } = fakeDtc(parent);
+  const now = Date.parse("2026-01-01T10:15:16.123Z");
+  const request = { mode: "live", email: "real@person.test", requestRef: "r", verificationRef: "v", now };
+  assert.throws(() => openCase(root, { ...request, retentionSeconds: 60 }), { code: "live_retention_fixed" });
+  openCase(root, request);
+  const store = openStore(root);
+  assert.equal(store.read("operator", "case.json").retentionSeconds, 604800);
+  const options = { bin: process.execPath, binPrefix: [script], clock: () => now };
+  const blocked = openFlow(root, { ...options, scheduleExpiry() { throw new Error("at unavailable"); } });
+  blocked.discover();
+  assert.throws(() => blocked.export(), /at unavailable/);
+  assert.equal(store.exists("recipient", "data.json"), false);
+  let scheduled;
+  const flow = openFlow(root, {
+    ...options,
+    scheduleExpiry(...args) {
+      assert.equal(store.exists("recipient", "data.json"), false);
+      scheduled = args;
+    },
+  });
+  const { approval } = flow.export();
+  const state = store.read("operator", "case.json");
+  const expiry = "2026-01-08T10:15:16.123Z";
+  assert.deepEqual(scheduled, [root, state.caseId, expiry]);
+  assert.equal(state.plan.copyExpiresAt, expiry);
+  flow.erase({ approval, key: randomBytes(32) });
+  assert.equal(store.read("restricted", "snapshot.json").expiresAt, expiry);
+  assert.equal(removeLiveCaseCopy(...scheduled, Date.parse(expiry) - 1), false);
+  assert.equal(store.exists("recipient", "data.json"), true);
+  assert.equal(store.exists("restricted", "snapshot.json"), true);
+  assert.equal(removeLiveCaseCopy(...scheduled, Date.parse(expiry)), true);
+  assert.equal(removeLiveCaseCopy(...scheduled, Date.parse(expiry)), true);
+  assert.equal(store.exists("recipient", "data.json"), false);
+  assert.equal(store.exists("restricted", "snapshot.json"), false);
+  assert.equal(store.exists("operator", "case.json"), true);
+});
+
+test("the scheduler submits the UTC minute and exact deadline without inheriting operator environment", (t) => {
+  const { parent } = setup(t);
+  const calls = [];
+  scheduleCaseExpiry(parent, "fixture", "2026-01-08T10:15:16.123Z", (...call) => {
+    calls.push(call);
+    return { status: 0 };
+  });
+  assert.deepEqual(calls[0].slice(0, 2), ["systemctl", ["is-active", "--quiet", "atd"]]);
+  assert.deepEqual(calls[1].slice(0, 2), ["at", ["-t", "202601081016"]]);
+  assert.deepEqual(calls[1][2].env, { PATH: "/usr/bin:/bin", LANG: "C", TZ: "UTC" });
+  assert.match(calls[1][2].input, /erasure-expiry\.mjs'.*'fixture' '2026-01-08T10:15:16\.123Z'/);
+});
+
 /* ---- email: original-thread draft and approved send ---- */
 
 function liveCompleteCase(t) {
   const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-test-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const root = join(parent, "case");
-  openCase(root, { mode: "live", email: "Real@Person.test", retentionSeconds: 60, requestRef: "r", verificationRef: "v" });
+  openCase(root, { mode: "live", email: "Real@Person.test", requestRef: "r", verificationRef: "v" });
   const store = openStore(root);
   const state = store.read("operator", "case.json");
   for (const entry of Object.values(state.sources)) Object.assign(entry, { status: "erased_verified" });
@@ -253,7 +308,13 @@ test("the template must be agreed before a live draft, and renders HTML and plai
   const { root } = liveCompleteCase(t);
   await assert.rejects(draftMail(root, { api: {}, thread: "thr", originalSubject: "Delete me" }), { code: "template_not_agreed" });
   const preview = templatePreview();
-  assert.match(preview.html, /<p>We deleted the personal data listed in the attached file/);
+  assert.equal(preview.text, [
+    "Hi,",
+    "We have deleted all your data from our systems. The attached file lists the data we held about you before the deletion.",
+    "We keep a copy of this file for 7 days, in case you want your data restored. After those 7 days the copy is deleted too, and your data is completely gone from our systems.",
+    "Best,\nDataTalks.Club",
+  ].join("\n\n"));
+  assert.match(preview.html, /<\/p><p>We keep a copy of this file for 7 days/);
   assert.equal(preview.subject, "Re: {SUBJECT}");
   assert.equal(templateDigest().length, 64);
 });
@@ -287,8 +348,8 @@ test("queues one threaded draft with the protected export, deduplicates, and rec
   assert.deepEqual(posts[0].content.recipients, ["real@person.test"]);
   assert.equal(posts[0].content.threadId, "18c1");
   assert.equal(posts[0].content.subject, "Re: Delete my data");
-  assert.match(posts[0].content.html, /<p>We deleted the personal data listed in the attached file/);
-  assert.match(posts[0].content.text, /We deleted the personal data listed in the attached file/);
+  assert.equal(posts[0].content.html, templatePreview().html);
+  assert.equal(posts[0].content.text, templatePreview().text);
   assert.doesNotMatch(posts[0].content.text + posts[0].content.html, /Real@Person|real@person/);
   assert.deepEqual(posts[0].content.attachments, [{ fileId: "file-1", name: "your-data.json" }]);
 

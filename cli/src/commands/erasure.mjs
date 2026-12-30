@@ -19,13 +19,14 @@ export const summary = "Verified personal-data erasure for one person: discover,
 export const help = `dataops erasure <command> [--json]
 
 Case phases (run in this order; each prints identifier-free output)
-  open --case-dir DIR --retention-seconds N --request-ref REF --verification-ref REF (--synthetic | --live --subject-stdin)
+  open --case-dir DIR --request-ref REF --verification-ref REF (--synthetic --retention-seconds N | --live --subject-stdin)
   discover --case-dir DIR
   export --case-dir DIR                       writes recipient/data.json and prints the approval digest
   erase --case-dir DIR --approval DIGEST --key-file FILE [--backup-manifest FILE] [--certificates-handled]
   status --case-dir DIR                       per-source state; says whether blanket confirmation is allowed
   retain --case-dir DIR --source ID --reason TEXT --evidence-ref REF
   receipt --case-dir DIR [--confirm-complete] refused while any source is unresolved
+  expire --case-dir DIR                       removes an expired case copy
 
 Reply in the original thread (owner approves the exact revision in the email queue)
   template                                    the fixed wording and its digest, for agreement
@@ -36,18 +37,21 @@ Reply in the original thread (owner approves the exact revision in the email que
 Controlled replay (synthetic sources only)
   authorize-replay --case-dir DIR --confirm
   replay --case-dir DIR --approval DIGEST --key-file FILE
-  expire --case-dir DIR
 
   synthetic-check --retention-seconds N [--relay-adapter EXECUTABLE] [--slack-moderation]
 
 Use a new private case directory outside every checkout and a separately stored
 32-byte raw key file. Live subjects are read from stdin, never from arguments.
+Live case copies expire after seven days. The operator host needs a running atd.
 Exit 7 means the case is partial: some source is uncovered, blocked or failed.
 `;
 
 const messages = {
   case_dir_inside_checkout: "Use a private case directory outside every git checkout.",
   explicit_retention_required: "Pass an explicit positive --retention-seconds.",
+  live_retention_fixed: "Live erasure case retention is fixed at seven days.",
+  case_expiry_scheduler_unavailable: "The case expiry job could not be queued. Check that the operator host is running atd and accepts at jobs.",
+  case_copy_expiry_unavailable: "The live case copy is expired or has no scheduled expiry. Prepare a new case and verify the current source state.",
   opaque_case_references_required: "Pass opaque --request-ref and --verification-ref values that contain no personal identifier.",
   verified_email_required: "Live cases read one verified exact email from stdin with --subject-stdin.",
   synthetic_subject_only: "Synthetic cases use the fixed synthetic subject.",
@@ -141,7 +145,8 @@ async function open(args, io) {
   if (live && args.subjectStdin !== true) throw new UsageError("Live cases need --subject-stdin.");
   if (!live && args.subjectStdin !== undefined) throw new UsageError("Synthetic cases take no subject.");
   const email = live ? readFileSync(0, "utf8").trim() : syntheticSubject;
-  const seconds = Number(need(args, "retentionSeconds", "Pass an explicit --retention-seconds."));
+  const seconds = live && args.retentionSeconds === undefined
+    ? undefined : Number(need(args, "retentionSeconds", "Pass an explicit --retention-seconds."));
   const result = await safely(() => openCase(caseDir(args), {
     mode: live ? "live" : "synthetic", email, retentionSeconds: seconds,
     requestRef: need(args, "requestRef", "Pass --request-ref."), verificationRef: need(args, "verificationRef", "Pass --verification-ref."),

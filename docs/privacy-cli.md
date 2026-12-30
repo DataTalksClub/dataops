@@ -135,8 +135,15 @@ Rules the flow enforces:
   disposition with an opaque evidence reference. `receipt --confirm-complete`
   is refused until every source is resolved.
 - The restricted recovery snapshot is sealed with AES-256-GCM before the first
-  mutation, expires, and is bound to the case and approval. Each mutation uses
-  a case-bound idempotency key, and each source is verified by a fresh read.
+  mutation, expires, and is bound to the case and approval. Live case retention
+  is fixed at seven days from export. Before writing the export, the CLI queues
+  a persisted `atd` job on the operator host that removes the local
+  `recipient/data.json` and `restricted/snapshot.json` at the first scheduled
+  minute on or after that deadline.
+  If the host cannot queue expiry, live export fails before writing the copy.
+  `dataops erasure expire --case-dir DIR` can rerun local cleanup.
+  Each mutation uses a case-bound idempotency key, and each source is verified
+  by a fresh read.
 - Do-not-readd suppression entries survive erasure and replay. Replay never
   restores a subscription and brings contacts back with delivery disabled.
 - The reply goes through the email queue in the original Gmail thread with an
