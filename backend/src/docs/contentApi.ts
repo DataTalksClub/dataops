@@ -1,4 +1,4 @@
-import { KnowledgeValidationError } from './knowledgeValidation';
+import { inspectValidation, KnowledgeValidationError } from './knowledgeValidation';
 import { authoredContentIssues, blockingAuthoredContentIssues } from './authoredContent';
 import { templateParser } from './templatePlaceholders';
 import { dump as dumpYaml } from 'js-yaml';
@@ -561,6 +561,14 @@ async function dispatch(
     const entries=Object.fromEntries(Object.values(publication.entries).filter(entry=>isManagedKnowledgePath(entry.path))
       .sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0).map(entry=>[entry.path,{sha256:entry.sha,size:entry.size}]));
     return jsonResponse(200,{revision:publication.revision,roots:MANAGED_KNOWLEDGE_ROOTS,entries});
+  }
+  const validation = /^\/knowledge\/validation\/([a-f0-9]{64})$/.exec(path);
+  if (validation && m === 'GET') {
+    const result = await inspectValidation(rt.store, validation[1], actor, queryParam(event, 'path'));
+    if (!result) throw new NotFound('Knowledge candidate not found');
+    const response = jsonResponse(200, result);
+    response.headers = { ...response.headers, 'cache-control': 'no-store' };
+    return response;
   }
   if (path === '/knowledge/recent' && m === 'GET') return recentDocChanges(rt, event, actorNames);
   if (path === '/knowledge/history' && m === 'GET') return jsonResponse(200, await rt.store.history(requiredPath(event), queryParam(event, 'cursor') || undefined));

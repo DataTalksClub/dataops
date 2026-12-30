@@ -97,7 +97,22 @@ test('the actual docs save route exposes pending, failed and accepted validation
     assert.equal(decision.status, 'pending');
     assert.match(JSON.parse(pending!.body).error, /has not been saved/);
     assert.equal((await store.pin()).revision, publication.revision);
+    const inspect = { ...event, httpMethod: 'GET', path: `/knowledge/validation/${decision.id}`, body: null };
+    const pendingRead = await handleDocsRoutes({ ...inspect, queryStringParameters: {} }, 'editor');
+    assert.equal(pendingRead?.statusCode, 200);
+    assert.equal(JSON.parse(pendingRead!.body).status, 'pending');
+    assert.equal(JSON.parse(pendingRead!.body).base64, undefined);
+    assert.equal((await handleDocsRoutes(inspect, 'other-editor'))?.statusCode, 404);
+    assert.equal((await handleDocsRoutes({ ...inspect, httpMethod: 'POST' }, 'editor'))?.statusCode, 404);
     await recordValidation(store, decision.id, { status: 'failed', runUrl: url });
+    const failedRead = await handleDocsRoutes(inspect, 'editor');
+    assert.equal(failedRead?.headers?.['cache-control'], 'no-store');
+    const failed = JSON.parse(failedRead!.body);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.runUrl, url);
+    assert.equal(failed.activeRevision, publication.revision);
+    assert.ok(failed.mutations.some((item: { path: string; matchesActive: boolean }) => item.path === 'content/example.md' && !item.matchesActive));
+    assert.equal(Buffer.from(failed.base64, 'base64').toString('utf8'), content + '\nChanged.\n');
     const rejected = await handleDocsRoutes(event, 'editor');
     assert.equal(rejected?.statusCode, 400);
     assert.equal((await store.pin()).revision, publication.revision);
@@ -106,6 +121,10 @@ test('the actual docs save route exposes pending, failed and accepted validation
     assert.equal(accepted?.statusCode, 200, accepted?.body);
     assert.notEqual((await store.pin()).revision, publication.revision);
     assert.equal(await store.readFile('content/example.md'), content + '\nChanged.\n');
+    const appliedRead = await handleDocsRoutes(inspect, 'editor');
+    const applied = JSON.parse(appliedRead!.body);
+    assert.equal(applied.status, 'passed');
+    assert.ok(applied.mutations.some((item: { path: string; matchesActive: boolean }) => item.path === 'content/example.md' && item.matchesActive));
   } finally { resetDocsRuntime(); }
 });
 
@@ -260,4 +279,34 @@ test('a create hold outlives a slow validation run and still releases an abandon
   const saved = await makeStore().publish(otherEdit, publication.revision, 'other-editor', 'Edit');
   assert.notEqual(saved.revision, publication.revision);
   assert.equal(dispatched.length, 2);
+});
+
+test('template saves without stable frontmatter fail before dispatch or preview', async () => {
+  const { configureDocsRuntime, resetDocsRuntime, handleDocsRoutes } = await import('../src/docs/contentApi');
+  const { s3, publication } = syntheticKnowledge({ 'other.bin': 'Original' });
+  let dispatched = 0;
+  const store = new KnowledgeStore({
+    bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false,
+    validate: (target, prior, mutations, actor) =>
+      requireKnowledgeValidation(target, prior, mutations, actor, async () => { dispatched++; }),
+  });
+  const path = 'content/example/templates/reply.md';
+  const content = '# Reply\n\n## Usage\n\nReply in the thread.\n\n## Template\n\n```text\nThanks for writing.\n```\n\n## Notes\n\nUse the existing subject.\n';
+  const body = { path, content, absent: true, expectedRevision: publication.revision };
+  const event = { httpMethod: 'POST', path: '/docs', headers: {}, body: JSON.stringify(body) };
+  configureDocsRuntime(store);
+  try {
+    const preview = await handleDocsRoutes({ ...event, path: '/docs/preview-write', body: JSON.stringify({ ...body, create: true }) }, 'editor');
+    assert.equal(preview?.statusCode, 400, preview?.body);
+    assert.match(JSON.parse(preview!.body).error, /missing or invalid frontmatter/);
+    const rejected = await handleDocsRoutes(event, 'editor');
+    assert.equal(rejected?.statusCode, 400, rejected?.body);
+    assert.match(JSON.parse(rejected!.body).error, /missing stable id/);
+    assert.equal(dispatched, 0);
+    assert.equal((await store.pin()).revision, publication.revision);
+    const complete = '---\nid: template.example.reply\ndoc_type: template\nstatus: proposed\n---\n' + content;
+    const valid = await handleDocsRoutes({ ...event, body: JSON.stringify({ ...body, content: complete }) }, 'editor');
+    assert.equal(valid?.statusCode, 422, valid?.body);
+    assert.equal(dispatched, 1);
+  } finally { resetDocsRuntime(); }
 });

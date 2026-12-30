@@ -77,6 +77,9 @@ export function emptySectionIssues(path: string, text: string): string[] {
 /** Incomplete draft controls may be saved with a loud warning; sensitive data
  * and unfinished placeholders never enter a new publication. */
 export function blockingAuthoredContentIssues(path: string, text: string): string[] {
-  return authoredContentIssues(path, text).filter(issue =>
+  const issues = authoredContentIssues(path, text);
+  const templatePath = /\/templates\//.test(path);
+  return issues.filter(issue =>
+    (templatePath && ['missing or invalid frontmatter', 'missing stable id'].includes(issue)) ||
     /high-confidence|email addresses|unresolved placeholder|invalid frontmatter YAML/.test(issue));
 }

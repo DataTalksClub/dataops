@@ -37,6 +37,39 @@ async function optionalJson<T>(store: KnowledgeStore, key: string): Promise<T | 
 export async function validationCandidate(store: KnowledgeStore, id: string): Promise<Candidate> {
   return (await store.json<Candidate>(`${prefix(id)}/request.json`)).value;
 }
+/** Operators can inspect their own staged edits without the validator credential. */
+export async function inspectValidation(store: KnowledgeStore, id: string, actor: string, path: string | null) {
+  const key = prefix(id);
+  const candidate = await optionalJson<Candidate>(store, `${key}/request.json`);
+  if (!actor || !candidate || candidate.actor !== actor) return undefined;
+  const mutation = path === null ? undefined : candidate.mutations.find(item => item.path === path);
+  if (path !== null && !mutation) return undefined;
+
+  const [receipt, dispatch, active] = await Promise.all([
+    optionalJson<ValidationReceipt>(store, `${key}/result.json`),
+    optionalJson<{ dispatched: boolean }>(store, `${key}/dispatch.json`),
+    store.pin(),
+  ]);
+  const matchesActive = (item: Candidate['mutations'][number]) =>
+    active.entries[item.path]?.sha === (item.base64 === undefined ? undefined : hash(Buffer.from(item.base64, 'base64')));
+  return {
+    id,
+    status: receipt?.status ?? (dispatch?.dispatched ? 'pending' : 'unavailable'),
+    runUrl: receipt?.runUrl ?? validationRunUrl(id),
+    baseRevision: candidate.baseRevision,
+    activeRevision: active.revision,
+    mutations: candidate.mutations.map(item => ({
+      path: item.path,
+      matchesActive: matchesActive(item),
+    })),
+    ...(mutation?.base64 !== undefined ? { base64: mutation.base64 } : {}),
+  };
+}
+
+function validationRunUrl(id: string): string {
+  return `https://github.com/DataTalksClub/dataops-knowledge/actions?query=${encodeURIComponent(id)}`;
+}
+
 /** Called only by the verified GitHub OIDC publisher, never from docs dispatch. */
 export async function recordValidation(store: KnowledgeStore, id: string, receipt: ValidationReceipt): Promise<void> {
   await validationCandidate(store, id);
@@ -105,7 +138,7 @@ export async function requireKnowledgeValidation(
   const createsDocument = source?.absent === true && !source.sourcePath && source.path.endsWith('.md');
   await store.holdForValidation(id, createsDocument && !receipt && !queued?.dispatched);
   if (receipt?.status === 'passed') return;
-  const runUrl = `https://github.com/DataTalksClub/dataops-knowledge/actions?query=${encodeURIComponent(id)}`;
+  const runUrl = validationRunUrl(id);
   if (!queued?.dispatched) {
     await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: `${prefix(id)}/request.json`, Body: JSON.stringify({ id, ...payload }), ContentType: 'application/json' }));
     try { await dispatch(id); }
