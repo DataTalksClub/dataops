@@ -6,7 +6,7 @@ import { assertSubjectOnly, FlowError, openCase, openFlow } from "./erasure-flow
 
 const noteMatches = (task, text) => (task.notesLog ?? []).find((note) => note.text === text);
 
-async function recordRun(api, route, text) {
+async function recordNote(api, route, text) {
   // Re-read after an ambiguous acknowledgement and retry optimistic conflicts.
   for (let attempt = 0; attempt < 3; attempt++) {
     const task = await api.get(route);
@@ -23,16 +23,30 @@ async function recordRun(api, route, text) {
   return note.id;
 }
 
+async function recordRun(api, route, text) {
+  // The Task API accepts a maximum of 500 characters in one note.
+  const [header, ...lines] = text.split("\n");
+  const notes = [header];
+  for (const line of lines) {
+    const last = notes.length - 1;
+    if (notes[last].length + 1 + line.length <= 500) notes[last] += `\n${line}`;
+    else notes.push(`${header}\n${line}`);
+  }
+  const ids = [];
+  for (const note of notes) ids.push(await recordNote(api, route, note));
+  return ids;
+}
+
 function formatNote(runId, outcome, blocked, elapsedMs) {
   return [
     `Erasure run ${runId} (${elapsedMs} ms). ${outcome.blanketConfirmation === "allowed" ? "All sources resolved. Confirmation pending." : "Case remains open."}`,
     ...(blocked ? [`Run stopped at ${blocked}.`] : []),
     ...outcome.sources.map((entry) => {
-      const proof = entry.evidenceRef ? `; prior Task evidence ${entry.evidenceRef}` :
-        entry.verifiedAt ? `; verified ${entry.verifiedAt}; readback ${JSON.stringify(entry.verificationCounts ?? {})}` : "";
-      const failure = entry.requestId ? `; error ${entry.reason}; ${entry.requestIdKind} ID ${entry.requestId}` : "";
-      const exportGap = entry.priorExportRequired ? "; reviewed prior export unavailable" : "";
-      return `${entry.id}: ${entry.status}${proof}${failure}${exportGap}`;
+      const proof = entry.evidenceRef ? `. Prior Task evidence ${entry.evidenceRef}` :
+        entry.verifiedAt ? `. Verified ${entry.verifiedAt}. Readback found zero matches` : "";
+      const failure = entry.requestId ? `. Error ${entry.reason}. ${entry.requestIdKind} ID ${entry.requestId}` : "";
+      const exportGap = entry.priorExportRequired ? ". Reviewed prior export unavailable" : "";
+      return `${entry.id} ${entry.status}${proof}${failure}${exportGap}.`;
     }),
   ].join("\n");
 }
@@ -95,12 +109,12 @@ export async function executeErasureRun(root, { api, taskId, verificationRef, em
     latest.pendingTaskNote = note;
     store.write("operator", "case.json", latest);
     try {
-      const taskNoteId = await recordRun(api, route, note);
+      const taskNoteIds = await recordRun(api, route, note);
       delete latest.pendingTaskNote;
       store.write("operator", "case.json", latest);
-      return { ...outcome, runId, taskNoteId, elapsedMs };
+      return { ...outcome, runId, taskNoteIds, elapsedMs, wallMs: Date.now() - start };
     } catch {
-      return { ...outcome, status: "partial", blanketConfirmation: "refused", runId, elapsedMs, evidenceStatus: "task_evidence_write_unverified" };
+      return { ...outcome, status: "partial", blanketConfirmation: "refused", runId, elapsedMs, wallMs: Date.now() - start, evidenceStatus: "task_evidence_write_unverified" };
     }
   });
 }

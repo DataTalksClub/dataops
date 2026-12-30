@@ -269,6 +269,7 @@ console.log(JSON.stringify({ counts: { matches: 0 }, absent: true, safeguardsPre
     get: async () => task,
     post: async (_route, { note, expectedVersion }) => {
       assert.equal(expectedVersion, task.version++);
+      assert.ok(note.length <= 500, "Task notes must fit the production API limit");
       task.notesLog.push({ id: `note-${task.version}`, text: note });
       if (task.version === 2) throw new Error("lost note acknowledgement");
     },
@@ -285,18 +286,21 @@ console.log(JSON.stringify({ counts: { matches: 0 }, absent: true, safeguardsPre
   };
   const partial = await executeErasureRun(root, run);
   assert.equal(partial.status, "partial");
-  assert.equal(partial.taskNoteId, "note-2");
+  assert.equal(partial.taskNoteIds[0], "note-2");
+  assert.ok(partial.taskNoteIds.length > 1);
+  const partialNotes = task.notesLog.filter(({ id }) => partial.taskNoteIds.includes(id)).map(({ text }) => text).join("\n");
   assert.equal(partial.sources.find(({ id }) => id === "website").status, "failed");
-  assert.match(task.notesLog[1].text, /relay: uncovered; error live_adapter_unavailable; attempt ID/);
-  assert.doesNotMatch(task.notesLog[1].text, /person\.test/);
+  assert.match(partialNotes, /relay uncovered\. Error live_adapter_unavailable\. attempt ID/);
+  assert.doesNotMatch(partialNotes, /person\.test/);
   assert.equal(openStore(root).read("recipient", "data.json").sources.website.accounts.length, 1);
   const sourceBins = Object.fromEntries(partial.sources.filter(({ id }) => !["website", "legacy-cmp"].includes(id)).map(({ id }) => [id, zeroAdapter]));
   const complete = await executeErasureRun(root, { ...run, flowOptions: { ...run.flowOptions, sourceBins } });
   assert.equal(complete.blanketConfirmation, "allowed");
-  assert.equal(complete.taskNoteId, "note-3");
-  assert.match(task.notesLog[2].text, /website: erased_verified; verified .*readback/);
-  assert.match(task.notesLog[2].text, /relay: none_found; verified .*readback/);
-  assert.match(task.notesLog[2].text, /legacy-cmp: decommissioned; prior Task evidence cmp-proof/);
+  assert.ok(complete.taskNoteIds.length > 1);
+  const completeNotes = task.notesLog.filter(({ id }) => complete.taskNoteIds.includes(id)).map(({ text }) => text).join("\n");
+  assert.match(completeNotes, /website erased_verified\. Verified .*Readback found zero matches/);
+  assert.match(completeNotes, /relay none_found\. Verified .*Readback found zero matches/);
+  assert.match(completeNotes, /legacy-cmp decommissioned\. Prior Task evidence cmp-proof/);
   assert.equal(readFileSync(log, "utf8").split('"apply"').length - 1, 1);
 });
 

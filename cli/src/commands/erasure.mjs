@@ -132,7 +132,7 @@ function show(args, io, result) {
       io.print(`  ${source.id}: ${source.status}${source.reason ? ` (${source.reason})` : ""}${source.requestId ? ` [${source.requestIdKind} ID ${source.requestId}]` : ""}${source.evidenceRef ? ` [evidence ${source.evidenceRef}]` : ""}${source.verifiedAt ? ` [${source.verifiedAt}]` : ""}${source.priorExportRequired ? " [reviewed prior export unavailable]" : ""}`);
     }
     if (result.blocked) io.print(`  Run stopped at ${result.blocked}.`);
-    if (result.taskNoteId) io.print(`  Task note ${result.taskNoteId} recorded and read back in ${result.elapsedMs} ms.`);
+    if (result.taskNoteIds?.length) io.print(`  Task notes ${result.taskNoteIds.join(", ")} recorded and read back (${result.wallMs} ms total).`);
     if (result.evidenceStatus) io.print(`  Task note: ${result.evidenceStatus}. Resume the same case to retry recording it.`);
   }
   return result;
