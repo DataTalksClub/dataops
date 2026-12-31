@@ -195,6 +195,18 @@ export function dtcRunEnv(env, token) {
   };
 }
 
+export async function resolveMailchimpToken(env, readSecret, io) {
+  const configured = env.DATAOPS_ERASURE_MAILCHIMP_TOKEN;
+  if (configured !== undefined) return configured;
+  try {
+    const credential = await readSecret({ _: ["course-management.mailchimp-token"], field: "value", json: true }, io);
+    return typeof credential?.value === "string" ? credential.value : undefined;
+  } catch {
+    // Let the Mailchimp adapter report its usual credential-unavailable outcome.
+    return undefined;
+  }
+}
+
 async function run(args, io) {
   guard(args, ["caseDir", "task", "keyFile", "verificationRef", "subjectStdin", "approval", "prepareOnly", "backupManifest", "certificatesHandled", "priorEvidence"]);
   if (args.prepareOnly && args.approval !== undefined) throw new UsageError("Choose --prepare-only or --approval.");
@@ -225,11 +237,12 @@ async function run(args, io) {
       dtcAuthError = `website_credential_${Number.isSafeInteger(error.status) ? error.status : "unavailable"}`;
     }
   }
+  const mailchimpToken = await resolveMailchimpToken(process.env, getSecret, io);
   const result = await safely(() => executeErasureRun(root, {
     api, taskId, verificationRef, email, prior, key, prepareOnly: args.prepareOnly === true,
     flowOptions: {
       backupManifest: optionalString(args, "backupManifest"), certificatesHandled: args.certificatesHandled === true,
-      dtcEnv: dtcRunEnv(process.env, token), dtcAuthError,
+      dtcEnv: dtcRunEnv(process.env, token), dtcAuthError, mailchimpToken,
     },
     async approve(prepared) {
       if (args.approval !== undefined) return need(args, "approval", "Pass the exact --approval digest.");

@@ -283,11 +283,13 @@ const liveSources = [
 ];
 
 /** Contract for owner-provided exact-subject source tooling. No shell is involved. */
-function operatorSource(id, label, email, bin) {
+function operatorSource(id, label, email, bin, mailchimpToken) {
   const mailchimp = id === "mailchimp" && !bin;
   const invoke = (phase, payload) => {
     if (mailchimp) return runSource(process.execPath, [fileURLToPath(new URL("./erasure-mailchimp.mjs", import.meta.url)), phase],
-      JSON.stringify({ email, ...payload }), `mailchimp_${phase}_failed`);
+      JSON.stringify({ email, ...payload }), `mailchimp_${phase}_failed`, {
+        env: mailchimpToken === undefined ? process.env : { ...process.env, DATAOPS_ERASURE_MAILCHIMP_TOKEN: mailchimpToken },
+      });
     if (!bin) throw new SourceError(id === "legacy-cmp" ? "cmp_disposition_required" : "live_adapter_unavailable");
     if (!isAbsolute(bin)) throw new SourceError("adapter_executable_must_be_absolute");
     return runSource(bin, [phase], JSON.stringify({ email, ...payload }), `${id}_${phase}_failed`);
@@ -322,7 +324,10 @@ function operatorSource(id, label, email, bin) {
 export function liveAdapters(email, options = {}) {
   return [
     dtcAdapter({ email, ...options }),
-    ...liveSources.map(([id, label]) => operatorSource(id, label, email, id === "legacy-cmp" ? undefined :
-      options.sourceBins?.[id] ?? process.env[`DATAOPS_ERASURE_${id.replaceAll("-", "_").toUpperCase()}_BIN`])),
+    ...liveSources.map(([id, label]) => {
+      const bin = id === "legacy-cmp" ? undefined :
+        options.sourceBins?.[id] ?? process.env[`DATAOPS_ERASURE_${id.replaceAll("-", "_").toUpperCase()}_BIN`];
+      return operatorSource(id, label, email, bin, options.mailchimpToken);
+    }),
   ];
 }

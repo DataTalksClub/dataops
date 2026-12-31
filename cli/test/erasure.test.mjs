@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { fakePortal, isolateConfig } from "./helpers.mjs";
-import { dtcRunEnv } from "../src/commands/erasure.mjs";
+import { dtcRunEnv, resolveMailchimpToken } from "../src/commands/erasure.mjs";
 import { createStore, openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
 import { executeErasureRun } from "../src/privacy/erasure-run.mjs";
@@ -100,6 +100,35 @@ test("dtcRunEnv adds missing loopback hosts and carries through a lone proxy byp
 test("dtcRunEnv preserves explicit proxy settings and avoids duplicate bypass hosts", () => {
   const settings = { DTC_USE_ENV_PROXY: "0", no_proxy: "localhost, 127.0.0.1", NO_PROXY: "other.test,127.0.0.1,localhost" };
   assert.deepEqual(dtcRunEnv(settings), { ...settings, DTC_URL: "https://datatalks.club" });
+});
+
+test("resolveMailchimpToken uses an explicitly configured token without reading a secret", async () => {
+  const readSecret = test.mock.fn();
+  for (const token of ["fixture-configured-us1", ""]) {
+    assert.equal(await resolveMailchimpToken({ DATAOPS_ERASURE_MAILCHIMP_TOKEN: token }, readSecret), token);
+  }
+  assert.equal(readSecret.mock.callCount(), 0);
+});
+
+test("resolveMailchimpToken reads the secret value when the environment token is unset", async () => {
+  const readSecret = test.mock.fn(async () => ({ value: "fixture-secret-us1" }));
+  const io = { print: () => assert.fail("The token must stay out of command output") };
+  assert.equal(await resolveMailchimpToken({}, readSecret, io), "fixture-secret-us1");
+  assert.deepEqual(readSecret.mock.calls.map(({ arguments: args }) => args), [
+    [{ _: ["course-management.mailchimp-token"], field: "value", json: true }, io],
+  ]);
+});
+
+test("resolveMailchimpToken preserves credential-unavailable when the secret is absent or unreadable", async () => {
+  const missingSecret = async () => ({});
+  const failedLookup = async () => { throw new Error("fixture lookup failure"); };
+  for (const readSecret of [missingSecret, failedLookup]) {
+    const token = await resolveMailchimpToken({}, readSecret);
+    assert.equal(token, undefined);
+    await assert.rejects(mailchimp("preview", { email: syntheticSubject }, { token }), {
+      code: "mailchimp_credential_unavailable",
+    });
+  }
 });
 
 test("exports only the subject's allowlisted data before any mutation", (t) => {
