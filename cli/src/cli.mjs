@@ -445,6 +445,13 @@ export async function run(argv, io = console) {
 
   const args = parseArgs(commandArgs);
   if (args.help || commandArgs.includes("-h")) {
+    if (commandName === "sponsors" && rest[0] === "create") {
+      const createHelp = sponsors.createHelp(args._[0]);
+      if (createHelp) {
+        print(createHelp);
+        return EXIT.ok;
+      }
+    }
     if (commandName === "newsletter" && rest[0] === "doc") {
       print(sponsorDocs.newsletterDocHelp);
       return EXIT.ok;

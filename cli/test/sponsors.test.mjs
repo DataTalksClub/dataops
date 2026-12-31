@@ -6,6 +6,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attachInvoice, attachPaymentEvidence, receivePayment, correctPayment, approveSettlement, reverseSettlement, clearProposalClassification, recordThankYou, list, create, remove, linkLeads } from "../src/commands/sponsors.mjs";
 
+test("sponsor create help names the fields for each CRM record", async () => {
+  for (const [kind, field, optionalField] of [
+    ["organizations", "displayName", "domain"],
+    ["contacts", "name", "emails"],
+    ["deals", "organizationId", "amountEur"],
+  ]) {
+    const lines = [];
+    assert.equal(await run(["sponsors", "create", kind, "--help"], {
+      log: (line) => lines.push(line),
+      error: assert.fail,
+    }), 0);
+    const help = lines.join("\n");
+    assert.match(help, new RegExp(`Required: ${field}\\b`));
+    assert.match(help, new RegExp(`\\b${optionalField}\\b`));
+  }
+});
+
+test("sponsor create identifies the missing organization field before requesting a session", async () => {
+  for (const data of [
+    { name: "Example Sponsor" },
+    { name: "Example Sponsor", domain: "example.com" },
+    { name: "Example Sponsor", website: "https://example.com", domain: "example.com", relationship: "active", active: true },
+  ]) {
+    await assert.rejects(create({ _: ["organizations"], data: JSON.stringify(data) }, {}),
+      /--data requires a nonblank displayName.*sponsors create organizations --help/);
+  }
+});
+
 test("deal deletion previews by default and applies only with an explicit flag", async () => {
   const originalFetch = globalThis.fetch, oldToken = process.env.DATAOPS_TOKEN;
   process.env.DATAOPS_TOKEN = "sanitized-test-token";

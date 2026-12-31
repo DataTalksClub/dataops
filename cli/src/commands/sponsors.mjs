@@ -17,6 +17,46 @@ export const summary = "Sponsor CRM: organizations, contacts, deals, deliverable
 
 const KINDS = ["organizations", "contacts", "deals", "deliverables", "leads", "newsletters"];
 
+const CREATE_FIELDS = {
+  organizations: `Required: displayName (nonblank string, up to 200 characters).
+Optional form fields: domain (e.g. example.com), notes (string).
+Other useful fields: active (boolean, defaults to true), country (two letters), vatId,
+owner (user ID), tags (string array), sourceKey (stable retry key).
+Use displayName for the company name. Use domain for its website host.
+The CRM calculates relationship from the saved company and its deals.
+Example: --data '{"displayName":"Example Sponsor","domain":"example.com"}'`,
+  contacts: `Required: name (nonblank string, up to 200 characters).
+Optional form fields: organizationId (existing company ID), role, emails (array of
+1–10 addresses when supplied), notes, linkedin (HTTPS LinkedIn URL), telegram,
+lastContactedAt (date/timestamp or null), primary (boolean).
+Omit emails when the address is unknown. Use primary with an organizationId.
+Other useful fields: active (boolean, defaults to true), owner (user ID), tags
+(string array), sourceKey (stable retry key).
+Example: --data '{"name":"Example Contact","emails":["contact@example.com"]}'`,
+  deals: `Required: organizationId (existing company ID).
+Optional form fields: status (open|agreed|lost, defaults to open),
+productKind (one-off|package|course, defaults to one-off), primaryContactId
+(contact in the same organization), amountEur (JSON number), historyNote,
+lostReason (no_budget|no_reply|wrong_fit|timing|other), deliverable (inline object).
+An inline deliverable requires channel (main|secondary|standalone|social|podcast|
+webinar|workshop|course|other). Optional fields include title, plannedPublicationDate,
+materialDeadline, newsletterIssueId, requiredLinkUrl, contentType, promotionSource,
+relevancy, influencerHandle and publishedAt.
+Other useful deal fields: title, notes, agreementDate (YYYY-MM-DD), owner (user ID),
+paymentTiming (prepaid|pay-after-publish), contractRequired (boolean), active
+(boolean, defaults to true), sourceKey (stable retry key).
+Example: --data '{"organizationId":"ORG_ID","status":"agreed","amountEur":1200}'`,
+};
+
+export function createHelp(kind) {
+  if (!Object.hasOwn(CREATE_FIELDS, kind)) return undefined;
+  return `Usage: dataops sponsors create ${kind} --data JSON [--json]
+
+${CREATE_FIELDS[kind]}
+
+--data accepts a JSON object, @file.json or - for stdin.`;
+}
+
 export const help = `dataops sponsors - the sponsor CRM (the web Finance > Sponsors views)
 
 Usage
@@ -37,7 +77,11 @@ Usage
   dataops sponsors adopt-post <full-deal-id> [--apply --review-token HEX]
       Preview one historical sponsored-post workflow and its existing Tasks, evidence and gates.
       An admin can apply the exact preview with its review token. Repeating that apply is a no-op.
-  dataops sponsors create <kind> --data '{...}'        Fields as the web form sends them
+  dataops sponsors create <kind> --data '{...}'
+      organizations: displayName required. Optional domain and notes.
+      contacts: name required. Optional organizationId and emails (array).
+      deals: organizationId required. status defaults to open, productKind to one-off.
+      Run dataops sponsors create <organizations|contacts|deals> --help for the field contract.
   dataops sponsors create leads --data '{"source":"newsletter","url":"https://…","summary":"…","observedAt":"ISO"}'
       Record one outbound lead sighting. source: newsletter|social|influencer|paid;
       optional organizationId links a known company. Never creates a deal:
@@ -300,7 +344,13 @@ export async function adoptPost(args, io) {
 
 export async function create(args, io) {
   const kind = kindOf(args);
-  const result = await apiFor(args).post(`/api/sponsor-crm/${kind}`, jsonData(args));
+  const data = jsonData(args);
+  const requiredField = { organizations: "displayName", contacts: "name", deals: "organizationId" }[kind];
+  if (requiredField && (typeof data[requiredField] !== "string" || !data[requiredField].trim())) {
+    throw new UsageError(`--data requires a nonblank ${requiredField}. Run \`dataops sponsors create ${kind} --help\` for fields and examples.`);
+  }
+  if (kind === "deals" && data.status === undefined) data.status = "open";
+  const result = await apiFor(args).post(`/api/sponsor-crm/${kind}`, data);
   if (!args.json) io.print(`Created ${kind.replace(/s$/, "")} ${result?.id || result?.item?.id || ""}.`.replace(" .", "."));
   return result;
 }

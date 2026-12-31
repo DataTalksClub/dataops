@@ -127,6 +127,34 @@ describe("dataops CLI against a local backend", () => {
     assert.equal(result.json.user.email, "grace@datatalks.club");
   });
 
+  test("sponsor create accepts web form fields and reads back the linked records", () => {
+    function createAndShow(kind, fields) {
+      const created = cli("sponsors", "create", kind, "--data", JSON.stringify(fields), "--json");
+      assert.equal(created.code, 0, created.stderr);
+      assert.ok(created.json.id);
+      const shown = cli("sponsors", "show", kind, created.json.id, "--json");
+      assert.equal(shown.code, 0, shown.stderr);
+      assert.equal(shown.json.id, created.json.id);
+      for (const [key, value] of Object.entries(fields)) assert.deepEqual(shown.json[key], value, key);
+      return shown.json;
+    }
+
+    const organization = createAndShow("organizations", {
+      displayName: "Synthetic Sponsor", domain: "sponsor.example.test", notes: "Local test",
+    });
+    assert.equal(organization.active, true);
+    const contact = createAndShow("contacts", {
+      organizationId: organization.id, name: "Synthetic Contact",
+      emails: ["contact@sponsor.example.test"], primary: true,
+    });
+    const deal = createAndShow("deals", {
+      organizationId: organization.id, primaryContactId: contact.id, status: "agreed", amountEur: 1200,
+    });
+    assert.equal(deal.productKind, "one-off");
+    const defaultDeal = createAndShow("deals", { organizationId: organization.id });
+    assert.equal(defaultDeal.status, "open");
+  });
+
   test("a Card created from a Template carries its Tasks", () => {
     const templates = cli("templates", "list", "--json");
     assert.equal(templates.code, 0, templates.stderr);

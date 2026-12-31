@@ -132,6 +132,20 @@ and do not mark it waiting or done. A Task with no `requires` needs nothing
 beyond DataOps itself. If a Task obviously needs a resource it does not list,
 add it: `dataops tasks update <task-id> --requires youtube,luma`.
 
+## Sponsor CRM creation
+
+Use `dataops sponsors create <kind> --data @record.json --json`, with the
+fields at the top level of the JSON object. Use
+`dataops sponsors create <kind> --help` for optional fields, types and examples.
+
+- `organizations` requires `displayName`. Add `domain` and `notes` when known.
+- `contacts` requires `name`. Pass `emails` as an array when known and
+  `organizationId` to link an existing company.
+- `deals` requires `organizationId`. Set `status` to `agreed` for an accepted
+  deal. The default is `open`. Use a JSON number for `amountEur`.
+
+Read each saved record back with `dataops sponsors show <kind> <id> --json`.
+
 ## Sponsor invoice lifecycle
 
 Use the CLI for sponsor Finance records. These commands preview the exact request;
