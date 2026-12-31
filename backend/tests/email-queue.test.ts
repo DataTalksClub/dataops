@@ -298,6 +298,31 @@ describe('email outbox', () => {
     }
   });
 
+  it('limits operator delegation to one exact erasure revision and still checks review and delivery', async () => {
+    const created = await call('POST', '/api/email-queue/items', customBody('privacy-erasure-fixture', { kind: 'transactional' }));
+    assert.equal(created.status, 201);
+    const { id, revision, contentHash } = created.item;
+    const url = `/api/email-queue/items/${id}`;
+    const review = await call('GET', `${url}/review`, {}, ORIN);
+    const approve = async (actor = ORIN, reviewToken = review.reviewToken) =>
+      (await call('POST', `${url}/approve`, { revision, reviewToken }, actor)).error.code;
+    const previous = process.env.DATAOPS_ERASURE_APPROVAL;
+    try {
+      const grant = [ORIN, id, revision, contentHash];
+      for (const index of [0, 1, 2, 3]) {
+        process.env.DATAOPS_ERASURE_APPROVAL = grant.map((field, i) => i === index ? 'other' : field).join(':');
+        assert.equal(await approve(), 'approver_forbidden');
+      }
+      process.env.DATAOPS_ERASURE_APPROVAL = grant.join(':');
+      assert.equal(await approve(OTHER_ADMIN), 'approver_forbidden');
+      assert.equal(await approve(ORIN, 'wrong'), 'review_required');
+      assert.equal(await approve(), 'invalid_erasure_delivery');
+    } finally {
+      if (previous === undefined) delete process.env.DATAOPS_ERASURE_APPROVAL;
+      else process.env.DATAOPS_ERASURE_APPROVAL = previous;
+    }
+  });
+
   it('holds custom mail for the owner, bound to the revision that was presented', async () => {
     const created = await call('POST', '/api/email-queue/items', customBody('custom-1'));
     assert.equal(created.status, 201, JSON.stringify(created));

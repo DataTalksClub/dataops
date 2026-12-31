@@ -61,7 +61,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 
 const ID_PATTERN = /^eq-[a-f0-9]{24}$/;
 const ROOT = '/api/email-queue';
-/** The one account whose approval releases custom (non-template) mail. */
+/** The default approver for custom mail. */
 export const CUSTOM_APPROVER_EMAIL = OWNER_WORK_EMAIL;
 /** Who approved a governed email: the active template itself. */
 export const GOVERNED_APPROVER = 'system:email-outbox-governed';
@@ -102,10 +102,17 @@ async function actorFor(client: DynamoDBDocumentClient, event: LambdaEvent, purp
   return resolved.ok ? { actor: resolved.actor } : { response: resolved.response };
 }
 
-/** Custom mail is released only by the owner's own signed-in account, never by a scoped token or another operator. */
-function mayApproveCustom(actor: VerifiedActor): boolean {
+/** An operator delegation names one specific erasure revision. No wildcard or role-wide grant. */
+function mayApproveCustom(actor: VerifiedActor, item: EmailQueueItem): boolean {
   if (actor.testBypass) return true;
-  return actor.isAdmin && normalizeAddress(actor.user?.email) === CUSTOM_APPROVER_EMAIL;
+  if (!actor.isAdmin || !actor.user) return false;
+  const email = normalizeAddress(actor.user.email);
+  if (email === CUSTOM_APPROVER_EMAIL) return true;
+  return email === OPERATIONS_SENDER && actor.id === item.createdBy
+    && item.kind === 'transactional' && item.basis === 'custom'
+    && item.idempotencyKey.startsWith('privacy-erasure-') && item.content.from === OPERATIONS_SENDER
+    && !item.content.attachments?.length && item.contentHash === emailContentHash(item.content)
+    && process.env.DATAOPS_ERASURE_APPROVAL === [actor.id, item.id, item.revision, item.contentHash].join(':');
 }
 
 function basisLabel(item: Pick<EmailQueueItem, 'basis' | 'template'>): string {
@@ -457,7 +464,7 @@ async function approveOne(client: DynamoDBDocumentClient, actor: VerifiedActor, 
     return { ok: false, status: 409, code: 'not_approvable', message: `an item in ${item.status} cannot be approved` };
   }
   if (item.revision !== revision) return { ok: false, status: 409, code: 'revision_conflict', message: 'The item was edited; review the current revision' };
-  if (!mayApproveCustom(actor)) return { ok: false, status: 403, code: 'approver_forbidden', message: `Only ${CUSTOM_APPROVER_EMAIL} approves custom email` };
+  if (!mayApproveCustom(actor, item)) return { ok: false, status: 403, code: 'approver_forbidden', message: `This revision requires approval from ${CUSTOM_APPROVER_EMAIL}` };
   const presented = (await listEmailQueueRevisions(client, id)).find((row) => row.revision === item.revision);
   if (!presented || presented.contentHash !== item.contentHash || !reviewToken || presented.presentedTo[actor.id] !== reviewToken) {
     return { ok: false, status: 409, code: 'review_required', message: 'Review this exact revision, then approve with the review token it returns' };
