@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openStore } from "./case-store.mjs";
@@ -23,17 +23,35 @@ async function recordNote(api, route, text) {
   return note.id;
 }
 
-async function recordRun(api, route, text) {
-  // The Task API accepts a maximum of 500 characters in one note.
-  const [header, ...lines] = text.split("\n");
-  const notes = [header];
-  for (const line of lines) {
-    const last = notes.length - 1;
-    if (notes[last].length + 1 + line.length <= 500) notes[last] += `\n${line}`;
-    else notes.push(`${header}\n${line}`);
+function noteBreak(text, limit) {
+  // Pack whole lines first. Split a long line at its last whitespace within budget.
+  const window = text.slice(0, limit + 1);
+  let lineBreak;
+  let wordBreak;
+  for (const match of window.matchAll(/\S(\s+)/g)) {
+    wordBreak = match.index + 1;
+    if (match[1].includes("\n")) lineBreak = wordBreak;
   }
+  // A word can exceed a whole note. Keep surrogate pairs together in that case.
+  return lineBreak ?? wordBreak ?? (/[\uD800-\uDBFF]/.test(window[limit - 1]) ? limit - 1 : limit);
+}
+
+async function recordRun(api, route, text) {
+  const limit = 500;
+  if (text.length <= limit) return [await recordNote(api, route, text)];
+
+  // Identify each continuation so recordNote can find it again after a retry.
+  const reference = createHash("sha256").update(text).digest("hex").slice(0, 12);
   const ids = [];
-  for (const note of notes) ids.push(await recordNote(api, route, note));
+  let remaining = text;
+  while (remaining.length) {
+    const prefix = ids.length ? `Erasure note ${reference}, part ${ids.length + 1}\n` : "";
+    const budget = limit - prefix.length;
+    const end = remaining.length <= budget ? remaining.length : noteBreak(remaining, budget);
+    // Leave the separator on the next chunk, where the prefix protects it from API trimming.
+    ids.push(await recordNote(api, route, prefix + remaining.slice(0, end)));
+    remaining = remaining.slice(end);
+  }
   return ids;
 }
 

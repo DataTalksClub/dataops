@@ -397,6 +397,65 @@ console.log(JSON.stringify({ counts: { matches: 0 }, absent: true, safeguardsPre
   assert.equal(readFileSync(log, "utf8").split('"apply"').length - 1, 1);
 });
 
+async function resumePendingTaskNote(t, text) {
+  const root = join(temporaryParent(t), "case");
+  const task = { id: "fixture-task", version: 1, notesLog: [] };
+  openCase(root, { mode: "live", email: syntheticSubject, requestRef: task.id, verificationRef: "fixture-verification" });
+  const store = openStore(root);
+  store.locked(() => {
+    const state = store.read("operator", "case.json");
+    state.completedAt = state.createdAt;
+    state.pendingTaskNote = text;
+    store.write("operator", "case.json", state);
+  });
+  const api = {
+    get: async () => task,
+    post: async (_route, { note, expectedVersion }) => {
+      assert.equal(expectedVersion, task.version);
+      if (note.length > 500) throw Object.assign(new Error("Task note exceeds 500 characters"), { status: 400 });
+      task.notesLog.push({ id: `note-${++task.version}`, text: note.trim() });
+    },
+  };
+  const outcome = await executeErasureRun(root, { api, taskId: task.id });
+  assert.equal(store.read("operator", "case.json").pendingTaskNote, undefined);
+  assert.ok(outcome.taskNoteIds.length > 0);
+  return task.notesLog.filter(({ id }) => !outcome.taskNoteIds.includes(id)).map(({ text }) => text);
+}
+
+function continuationText(note) {
+  assert.match(note, /^Erasure note [0-9a-f]{12}, part \d+\n/);
+  return note.slice(note.indexOf("\n") + 1);
+}
+
+test("resumes a 3,058-character erasure note with a 104-character header and 455-character line", async (t) => {
+  const header = "Erasure run ".padEnd(104, "h");
+  const lengths = [455, ...Array(8).fill(277), 273];
+  const lines = [header, ...lengths.map((length, index) => `Source ${index}: ${"result ".repeat(length)}`.slice(0, length).replace(/ $/, "."))];
+  const text = lines.join("\n");
+  assert.equal(lines.length, 11);
+  assert.equal(Math.max(...lines.map((line) => line.length)), 455);
+  assert.equal(text.length, 3058);
+
+  const [first, ...continuations] = await resumePendingTaskNote(t, text);
+  assert.equal(first, header);
+  assert.ok(continuations.length > 0);
+  assert.equal(first + continuations.map(continuationText).join(""), text);
+});
+
+test("splits a single oversized erasure note line at word boundaries", async (t) => {
+  const text = `Erasure run ${"verified source ".repeat(90)}complete.`;
+  const [first, ...continuations] = await resumePendingTaskNote(t, text);
+  assert.ok(continuations.length > 0);
+  const chunks = continuations.map(continuationText);
+  for (const chunk of chunks) assert.match(chunk, /^ /);
+  assert.equal(first + chunks.join(""), text);
+});
+
+test("posts a short erasure note once and unchanged", async (t) => {
+  const text = "Erasure run complete.\nEvery source verified.";
+  assert.deepEqual(await resumePendingTaskNote(t, text), [text]);
+});
+
 test("Mailchimp only retries audience members still present and verifies a fresh read of every audience", async () => {
   const email = "person@example.invalid";
   const members = new Set(["one", "two"]);
