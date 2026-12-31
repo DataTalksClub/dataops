@@ -18,12 +18,13 @@ export const DEFAULT_URL = "https://ops.dtcdev.click";
 
 /**
  * Extract the `<hub-config>` root when running inside a Hub managed engine
- * (`<hub-config>/managed-engines/<engine>/home`). Matches both `/` and `\` so
+ * (`<hub-config>/managed-engines/<engine>/home` or
+ * `<hub-config>/providers/<fence>/<engine>/home`). Matches both `/` and `\` so
  * Windows paths with mixed separators still resolve the shared Hub config.
  */
 function findHubRoot() {
   for (const candidate of [XDG_BASE, homedir()]) {
-    const match = /[\\/]managed-engines[\\/]/.exec(candidate);
+    const match = /[\\/](?:managed-engines|providers)[\\/]/.exec(candidate);
     if (match && match.index > 0) {
       return candidate.slice(0, match.index);
     }
@@ -34,7 +35,7 @@ function findHubRoot() {
 /**
  * Resolve the Hub-owned shared DataOps credential directory (`<hub-config>/shared/dataops`).
  * Inside a Hub managed session, HOME/XDG_CONFIG_HOME lives under
- * `<hub-config>/managed-engines/<engine>/home`.
+ * `<hub-config>/managed-engines/<engine>/home` or `<hub-config>/providers/<fence>/<engine>/home`.
  */
 export function hubSharedConfigDir() {
   const hubRoot = findHubRoot();
@@ -59,6 +60,8 @@ function activeCredentialsPath() {
   if (findHubRoot()) {
     const sharedPath = path.join(hubSharedConfigDir(), "credentials.json");
     if (existsSync(sharedPath)) return sharedPath;
+    const operatorPath = path.join(hostOperatorConfigDir(), "credentials.json");
+    if (existsSync(operatorPath)) return operatorPath;
   }
   return CREDENTIALS_PATH;
 }

@@ -147,3 +147,55 @@ test('managed-engine sessions resolve shared Hub DataOps config even with forwar
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('providers-layout sessions resolve shared or operator Hub DataOps credentials', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-providers-'));
+  try {
+    const agentHubDir = path.join(root, 'agent-hub');
+    const sharedDir = path.join(agentHubDir, 'shared', 'dataops');
+    const operatorDir = path.join(root, 'dataops');
+    const providerConfig = path.join(agentHubDir, 'providers', 'a'.repeat(64), 'codex', 'home', '.config');
+
+    // Without shared credentials, falls back to the operator's .config/dataops.
+    const operatorResult = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      const { hubSharedConfigDir, hostOperatorConfigDir, saveProfileToDir, resolveProfile, credentialsPath } = await import(${JSON.stringify(configModule)});
+      assert.equal(hubSharedConfigDir(), ${JSON.stringify(sharedDir)});
+      assert.equal(hostOperatorConfigDir(), ${JSON.stringify(operatorDir)});
+      saveProfileToDir(${JSON.stringify(operatorDir)}, 'https://ops.dtcdev.click', {
+        token: 'dops_operator_token',
+        tokenId: 'op-id',
+        label: 'orin@datatalks.club',
+        scopes: ['admin'],
+        kind: 'operator',
+      });
+      assert.equal(credentialsPath(), ${JSON.stringify(path.join(operatorDir, 'credentials.json'))});
+      assert.equal(resolveProfile({ url: 'https://ops.dtcdev.click' }).token, 'dops_operator_token');
+    `], {
+      env: { ...process.env, DATAOPS_CONFIG_DIR: '', DATAOPS_TOKEN: '', DATAOPS_URL: '', XDG_CONFIG_HOME: providerConfig },
+      encoding: 'utf8',
+    });
+    assert.equal(operatorResult.status, 0, operatorResult.stderr);
+
+    // When shared/dataops/credentials.json exists, shared takes precedence over operator.
+    const sharedResult = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      const { saveProfileToDir, resolveProfile, credentialsPath } = await import(${JSON.stringify(configModule)});
+      saveProfileToDir(${JSON.stringify(sharedDir)}, 'https://ops.dtcdev.click', {
+        token: 'dops_shared_token',
+        tokenId: 'shared-id',
+        label: 'hub-sessions@hetzner',
+        scopes: ['kb:write'],
+        kind: 'agent',
+      });
+      assert.equal(credentialsPath(), ${JSON.stringify(path.join(sharedDir, 'credentials.json'))});
+      assert.equal(resolveProfile({ url: 'https://ops.dtcdev.click' }).token, 'dops_shared_token');
+    `], {
+      env: { ...process.env, DATAOPS_CONFIG_DIR: '', DATAOPS_TOKEN: '', DATAOPS_URL: '', XDG_CONFIG_HOME: providerConfig },
+      encoding: 'utf8',
+    });
+    assert.equal(sharedResult.status, 0, sharedResult.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
