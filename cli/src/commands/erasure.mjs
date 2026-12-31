@@ -178,6 +178,23 @@ async function open(args, io) {
   return show(args, io, inProgress(result));
 }
 
+function withLoopbackHosts(value = "") {
+  const hosts = value.split(",").map((host) => host.trim().toLowerCase());
+  const missing = ["localhost", "127.0.0.1"].filter((host) => !hosts.includes(host));
+  return [value, ...missing].filter(Boolean).join(",");
+}
+
+export function dtcRunEnv(env, token) {
+  return {
+    ...env,
+    DTC_URL: "https://datatalks.club",
+    DTC_USE_ENV_PROXY: env.DTC_USE_ENV_PROXY ?? "1",
+    no_proxy: withLoopbackHosts(env.no_proxy ?? env.NO_PROXY),
+    NO_PROXY: withLoopbackHosts(env.NO_PROXY ?? env.no_proxy),
+    ...(token ? { DTC_TOKEN: token } : {}),
+  };
+}
+
 async function run(args, io) {
   guard(args, ["caseDir", "task", "keyFile", "verificationRef", "subjectStdin", "approval", "prepareOnly", "backupManifest", "certificatesHandled", "priorEvidence"]);
   if (args.prepareOnly && args.approval !== undefined) throw new UsageError("Choose --prepare-only or --approval.");
@@ -212,7 +229,7 @@ async function run(args, io) {
     api, taskId, verificationRef, email, prior, key, prepareOnly: args.prepareOnly === true,
     flowOptions: {
       backupManifest: optionalString(args, "backupManifest"), certificatesHandled: args.certificatesHandled === true,
-      dtcEnv: { ...process.env, DTC_URL: "https://datatalks.club", ...(token ? { DTC_TOKEN: token } : {}) }, dtcAuthError,
+      dtcEnv: dtcRunEnv(process.env, token), dtcAuthError,
     },
     async approve(prepared) {
       if (args.approval !== undefined) return need(args, "approval", "Pass the exact --approval digest.");

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { fakePortal, isolateConfig } from "./helpers.mjs";
+import { dtcRunEnv } from "../src/commands/erasure.mjs";
 import { createStore, openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
 import { executeErasureRun } from "../src/privacy/erasure-run.mjs";
@@ -77,6 +78,28 @@ test("createStore rejects a directory containing a file or subdirectory with EEX
   assert.deepEqual(readdirSync(withFile), [".existing"]);
   assert.deepEqual(readdirSync(withDirectory), ["restricted"]);
   assert.equal(readFileSync(join(withFile, ".existing"), "utf8"), "untouched");
+});
+
+test("dtcRunEnv defaults to proxy use and bypasses both loopback hosts", () => {
+  assert.deepEqual(dtcRunEnv({}), {
+    DTC_URL: "https://datatalks.club",
+    DTC_USE_ENV_PROXY: "1",
+    no_proxy: "localhost,127.0.0.1",
+    NO_PROXY: "localhost,127.0.0.1",
+  });
+});
+
+test("dtcRunEnv adds missing loopback hosts and carries through a lone proxy bypass list", () => {
+  const env = dtcRunEnv({ NO_PROXY: "internal.test,localhost", HTTPS_PROXY: "http://proxy.test" }, "fixture-token");
+  assert.equal(env.no_proxy, "internal.test,localhost,127.0.0.1");
+  assert.equal(env.NO_PROXY, "internal.test,localhost,127.0.0.1");
+  assert.equal(env.HTTPS_PROXY, "http://proxy.test");
+  assert.equal(env.DTC_TOKEN, "fixture-token");
+});
+
+test("dtcRunEnv preserves explicit proxy settings and avoids duplicate bypass hosts", () => {
+  const settings = { DTC_USE_ENV_PROXY: "0", no_proxy: "localhost, 127.0.0.1", NO_PROXY: "other.test,127.0.0.1,localhost" };
+  assert.deepEqual(dtcRunEnv(settings), { ...settings, DTC_URL: "https://datatalks.club" });
 });
 
 test("exports only the subject's allowlisted data before any mutation", (t) => {
