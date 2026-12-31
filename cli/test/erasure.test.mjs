@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { fakePortal, isolateConfig } from "./helpers.mjs";
-import { openStore } from "../src/privacy/case-store.mjs";
+import { createStore, openStore } from "../src/privacy/case-store.mjs";
 import { dtcAdapter, sha } from "../src/privacy/erasure-adapters.mjs";
 import { executeErasureRun } from "../src/privacy/erasure-run.mjs";
 import { mailchimp } from "../src/privacy/erasure-mailchimp.mjs";
@@ -21,9 +21,14 @@ import { templateDigest, templatePreview } from "../src/privacy/erasure-mail.mjs
 
 const bin = fileURLToPath(new URL("../bin/dataops.mjs", import.meta.url));
 
-function setup(t, flowOptions = {}) {
+function temporaryParent(t) {
   const parent = mkdtempSync(join(tmpdir(), "dataops-erasure-test-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
+  return parent;
+}
+
+function setup(t, flowOptions = {}) {
+  const parent = temporaryParent(t);
   const root = join(parent, "case");
   let time = Date.UTC(2026, 0, 1);
   openCase(root, { mode: "synthetic", email: syntheticSubject, retentionSeconds: 60, requestRef: "req-1", verificationRef: "ver-1", now: time });
@@ -37,6 +42,42 @@ function setup(t, flowOptions = {}) {
 function resolveAll(flow) {
   for (const { source } of flow.status().unresolved) flow.retain({ source, reason: "synthetic disposition", evidenceRef: "evidence-1" });
 }
+
+test("createStore creates a private case directory when the path does not exist", (t) => {
+  const root = join(temporaryParent(t), "case");
+  createStore(root);
+  assert.deepEqual(readdirSync(root).sort(), ["operator", "recipient", "restricted"]);
+  if (process.platform !== "win32") {
+    for (const directory of [root, join(root, "operator"), join(root, "recipient"), join(root, "restricted")]) {
+      assert.equal(statSync(directory).mode & 0o777, 0o700 & ~process.umask());
+    }
+  }
+});
+
+test("createStore initializes a working store in a pre-existing empty directory", (t) => {
+  const root = join(temporaryParent(t), "case");
+  mkdirSync(root, { mode: 0o700 });
+  const store = createStore(root);
+  assert.deepEqual(readdirSync(root).sort(), ["operator", "recipient", "restricted"]);
+  store.locked(() => store.write("operator", "case.json", { state: "open" }));
+  assert.deepEqual(openStore(root).read("operator", "case.json"), { state: "open" });
+});
+
+test("createStore rejects a directory containing a file or subdirectory with EEXIST", (t) => {
+  const parent = temporaryParent(t);
+  const withFile = join(parent, "with-file");
+  const withDirectory = join(parent, "with-directory");
+  mkdirSync(withFile, { mode: 0o700 });
+  mkdirSync(withDirectory, { mode: 0o700 });
+  writeFileSync(join(withFile, ".existing"), "untouched");
+  mkdirSync(join(withDirectory, "restricted"));
+
+  assert.throws(() => createStore(withFile), { code: "EEXIST" });
+  assert.throws(() => createStore(withDirectory), { code: "EEXIST" });
+  assert.deepEqual(readdirSync(withFile), [".existing"]);
+  assert.deepEqual(readdirSync(withDirectory), ["restricted"]);
+  assert.equal(readFileSync(join(withFile, ".existing"), "utf8"), "untouched");
+});
 
 test("exports only the subject's allowlisted data before any mutation", (t) => {
   const { flow, store } = setup(t);

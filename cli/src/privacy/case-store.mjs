@@ -2,7 +2,7 @@ import {
   createCipheriv, createDecipheriv, randomBytes, randomUUID,
 } from "node:crypto";
 import {
-  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync,
+  closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync,
   unlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,14 @@ function syncDirectory(directory) {
 }
 
 export function createStore(root) {
-  mkdirSync(root, { mode: 0o700 });
+  try {
+    mkdirSync(root, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST" || !lstatSync(root).isDirectory() || readdirSync(root).length > 0) {
+      throw error;
+    }
+  }
+  // The first exclusive mkdir claims the store if another creator also saw an empty root.
   for (const folder of ["operator", "recipient", "restricted"]) {
     mkdirSync(join(root, folder), { mode: 0o700 });
   }
