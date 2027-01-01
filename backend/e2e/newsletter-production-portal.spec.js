@@ -34,6 +34,8 @@ test.describe("production newsletter planner", () => {
     test.setTimeout(90_000);
     const context = await browser.newContext({ baseURL: server.baseURL }),
       page = await context.newPage();
+    // The issues below straddle this New Year.
+    await page.clock.setFixedTime(new Date("2026-12-30T10:00:00Z"));
     let release;
     const gate = new Promise((r) => (release = r)),
       summary = (id, title, anchorDate, openTaskCount = 5) => ({

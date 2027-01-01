@@ -204,6 +204,8 @@ test('a sales campaign opens with its email drafts in one wave and one paint', a
 });
 
 test('a Bookkeeping month opens from Finance with every read in one wave', async ({ page }) => {
+  // Finance lists the months of the current year; the seeded money is dated 2026.
+  await page.clock.setFixedTime(new Date('2026-12-15T10:00:00Z'));
   await openOrigin(page, '/finance');
   const link = page.locator('a[href^="/bookkeeping?month="]').first();
   await expect(link).toBeVisible();

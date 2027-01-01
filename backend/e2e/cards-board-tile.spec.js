@@ -60,6 +60,8 @@ test.describe('Cards board tile', () => {
   for (const viewport of viewports) {
     test(`puts the Template, date and task count on one row at ${viewport.name}`, async ({ page }) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      // In the anchor date's own year the date pill omits the year.
+      await page.clock.setFixedTime(new Date('2026-10-01T10:00:00Z'));
       await page.goto('/cards');
       const tile = page.locator(`.workflow-board-card[data-card-id="${shortCard.id}"]`);
       await expect(tile).toBeVisible();

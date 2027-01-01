@@ -26,6 +26,8 @@ async function open(browser, url, viewport = { width: 1440, height: 900 }) {
   if (url) await page.goto(url);
   return { context, page, errors };
 }
+// The seeded books are dated 2026, and only dates in the current year are shown without it.
+const readInBooksYear = (page) => page.clock.setFixedTime(new Date('2026-12-15T10:00:00Z'));
 const record = (page) => page.locator('.bk-record-page');
 const transactionUrl = (id) => `/bookkeeping/transactions/${id}`;
 const lineUrl = (line) => `/bookkeeping/statement-lines/${MONTH}/${encodeURIComponent(line.key)}`;
@@ -101,6 +103,7 @@ test('every row of a month opens the same record page, by a real link, and the w
 
 test('the address of a transaction opens it in one wave with its document beside it, and never reads the ledger', async ({ browser }) => {
   const { context, page, errors } = await open(browser);
+  await readInBooksYear(page);
   const reads = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -206,7 +209,9 @@ test('a transaction without a document keeps the reading column; the PDF is atta
 });
 
 test('a statement line awaiting its receipt takes the PDF and becomes its transaction on the same page; a recorded line only reads', async ({ browser }) => {
-  const { context, page, errors } = await open(browser, lineUrl(books.fee));
+  const { context, page, errors } = await open(browser);
+  await readInBooksYear(page);
+  await page.goto(lineUrl(books.fee));
   const article = record(page);
   await expectRecordPage(page, { back: 'Bookkeeping', kind: 'Statement line · Bank fee', title: 'Example Tools', badges: ['Recorded'], next: 'Nothing left to do' });
   await expect(article.locator('.dk-record__fact')).toHaveText(['−€27.00', '15 Aug', 'Revolut Business']);
