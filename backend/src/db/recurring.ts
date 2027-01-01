@@ -8,7 +8,7 @@ import {
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { cleanItem as cleanDbItem } from './cleanItem';
-import { readAllPages } from './readAllPages';
+import { readAllPages, scanAllSegments } from './readAllPages';
 import { TABLE_TASKS } from './tableNames';
 import { loadAssignmentPolicy } from './workspaceSettings';
 import { createTask } from './tasks';
@@ -250,12 +250,11 @@ async function recordRecurringRun(
  * List every live recurring config; deleted schedules' tombstones are left out.
  */
 async function listRecurringConfigs(client: DynamoDBDocumentClient): Promise<RecurringConfig[]> {
-  const items = await readAllPages(client, (exclusiveStartKey) => new ScanCommand({
+  const items = await scanAllSegments(client, {
     TableName: TABLE_TASKS,
     FilterExpression: 'begins_with(PK, :prefix) AND attribute_not_exists(deletedAt)',
     ExpressionAttributeValues: { ':prefix': 'RECURRING#' },
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
+  });
 
   return items.map((item) => cleanItem(item as Record<string, unknown>) as RecurringConfig);
 }
@@ -264,15 +263,14 @@ async function listRecurringConfigs(client: DynamoDBDocumentClient): Promise<Rec
  * List only enabled recurring configs.
  */
 async function listEnabledRecurringConfigs(client: DynamoDBDocumentClient): Promise<RecurringConfig[]> {
-  const items = await readAllPages(client, (exclusiveStartKey) => new ScanCommand({
+  const items = await scanAllSegments(client, {
     TableName: TABLE_TASKS,
     FilterExpression: 'begins_with(PK, :prefix) AND enabled = :enabled AND attribute_not_exists(deletedAt)',
     ExpressionAttributeValues: {
       ':prefix': 'RECURRING#',
       ':enabled': true,
     },
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
+  });
 
   return items.map((item) => cleanItem(item as Record<string, unknown>) as RecurringConfig);
 }

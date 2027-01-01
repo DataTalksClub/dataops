@@ -179,3 +179,62 @@ export function logApiRequestFailure(input: ApiRequestFailureInput): void {
     // Logging must never replace the HTTP response.
   }
 }
+
+export const API_REQUEST_SLOW_EVENT = 'api_request_slow';
+export const SLOW_REQUEST_MS = 1200;
+
+// Closed sets: unlike routeTemplate, a slow line is written for successful
+// requests too, so a slug, name or token in a path must never get through.
+const SLOW_ROUTE_SEGMENTS = new Set([
+  'accountant-report', 'activity', 'check', 'deals', 'documents', 'generate', 'leads', 'month',
+  'newsletters', 'organizations', 'people', 'preview', 'ready', 'reports', 'search', 'signals',
+  'summary', 'tasks', 'transactions', 'updates',
+]);
+const SLOW_QUERY_PARAMS = new Set([
+  'blocked', 'canDo', 'cardId', 'cardIds', 'cursor', 'date', 'endDate', 'limit', 'owner', 'q',
+  'requires', 'since', 'startDate', 'status', 'subjectId', 'subjectType',
+]);
+
+/** `/api/<feature>/...` with every segment outside the closed set replaced by `:id`. */
+export function slowRouteTemplate(path: unknown, feature: string): string {
+  const segments = String(typeof path === 'string' ? path : '').split('?')[0].split('/').filter(Boolean);
+  if (segments[0] !== 'api') return feature;
+  const [area] = feature.split('/');
+  return ['', 'api', ...segments.slice(1).map((segment, index) =>
+    ((index === 0 && segment === area) || SLOW_ROUTE_SEGMENTS.has(segment) ? segment : ':id'))].join('/');
+}
+
+export interface SlowApiRequestInput {
+  method: string;
+  path: unknown;
+  query?: Record<string, unknown> | null;
+  feature: string;
+  statusCode: number;
+  durationMs: number;
+  requestId: string;
+  coldStart: boolean;
+  response: { headers?: Record<string, string> };
+}
+
+/** One line per slow request: route shape, parameter names and where the time went, never values. */
+export function logSlowApiRequest(input: SlowApiRequestInput): void {
+  if (!(input.durationMs >= SLOW_REQUEST_MS)) return;
+  try {
+    const timing = input.response.headers?.['Server-Timing'];
+    console.warn(JSON.stringify({
+      event: API_REQUEST_SLOW_EVENT,
+      level: 'WARN',
+      requestId: input.requestId,
+      method: input.method,
+      route: slowRouteTemplate(input.path, input.feature),
+      params: Object.keys(input.query || {}).filter((name) => SLOW_QUERY_PARAMS.has(name)).sort(),
+      feature: input.feature,
+      status: input.statusCode,
+      durationMs: Math.round(input.durationMs),
+      coldStart: input.coldStart,
+      ...(timing ? { timing } : {}),
+    }));
+  } catch {
+    // Logging must never replace the HTTP response.
+  }
+}

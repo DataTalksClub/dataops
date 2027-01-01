@@ -27,7 +27,7 @@ describe('GET /api/tasks/search', () => {
     process.env.IS_LOCAL = 'true';
     handler = (await import('../src/handler')).handler;
     DynamoDBDocumentClient.prototype.send = function send(this: DynamoDBDocumentClient, command: unknown, ...rest: unknown[]) {
-      if (command instanceof ScanCommand && command.input.TableName === TABLE_TASKS) taskScans.push(command);
+      if (command instanceof ScanCommand && command.input.TableName === TABLE_TASKS && !command.input.Segment) taskScans.push(command);
       return (originalSend as (...args: unknown[]) => unknown).call(this, command, ...rest);
     } as typeof originalSend;
   });

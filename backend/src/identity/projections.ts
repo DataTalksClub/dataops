@@ -86,7 +86,7 @@ export async function projectTasks(directory: TeamDirectory, tasks: Task[]): Pro
 export async function projectCard(
   directory: TeamDirectory,
   card: Card,
-  tasks?: Task[],
+  tasks?: Pick<Task, 'assigneeId'>[],
   templateIdByType?: Map<string, string> | Record<string, string>,
 ): Promise<ProjectedCard> {
   const projected: ProjectedCard = { ...card };
@@ -110,14 +110,11 @@ export async function projectCard(
 export async function projectCards(
   directory: TeamDirectory,
   cards: Card[],
-  tasksByCardId: ReadonlyMap<string, Task[]>,
+  tasksByCardId: ReadonlyMap<string, Pick<Task, 'assigneeId'>[]>,
   templateIdByType?: Map<string, string> | Record<string, string>,
 ): Promise<ProjectedCard[]> {
-  const projected: ProjectedCard[] = [];
-  for (const card of cards) {
-    projected.push(await projectCard(directory, card, tasksByCardId.get(card.id) ?? [], templateIdByType));
-  }
-  return projected;
+  return Promise.all(cards.map((card) =>
+    projectCard(directory, card, tasksByCardId.get(card.id) ?? [], templateIdByType)));
 }
 
 /**

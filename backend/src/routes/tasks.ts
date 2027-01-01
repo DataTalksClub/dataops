@@ -35,7 +35,7 @@ import {
   parseCollectionLimit,
   type CursorBinding,
 } from '../db/collectionPagination';
-import { getCard, getCardConsistent } from '../db/cards';
+import { getCard, getCardConsistent, listArchivedCardIds } from '../db/cards';
 import { listFilesByTask } from '../db/files';
 import { getTemplate } from '../db/templates';
 import { liveBackReferences, setTaskLinkedCard, TaskCardLinkConflictError } from '../db/taskCardLinks';
@@ -741,12 +741,7 @@ export async function handleTaskRoutes(
       if (!cardId && !cardIdSet && !subjectFilter) {
         const openWithCards = visible.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
         if (openWithCards.length > 0) {
-          const distinct = [...new Set(openWithCards.map((task) => task.cardId as string))];
-          const cards = await Promise.all(distinct.map((id) => getCard(client, id).catch(() => null)));
-          const archived = new Set<string>();
-          cards.forEach((card, index) => {
-            if (card && card.status === 'archived') archived.add(distinct[index]);
-          });
+          const archived = await listArchivedCardIds(client);
           if (archived.size > 0) {
             openVisible = visible.filter((task) => !(
               task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')
@@ -1512,12 +1507,7 @@ export async function handleTaskRoutes(
     const openWithCards = rows.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
     let visibleRows = rows;
     if (openWithCards.length > 0) {
-      const distinct = [...new Set(openWithCards.map((task) => task.cardId as string))];
-      const cards = await Promise.all(distinct.map((id) => getCard(client, id).catch(() => null)));
-      const archived = new Set<string>();
-      cards.forEach((card, index) => {
-        if (card && card.status === 'archived') archived.add(distinct[index]);
-      });
+      const archived = await listArchivedCardIds(client);
       if (archived.size > 0) {
         visibleRows = rows.filter((task) => !(
           task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')

@@ -8,8 +8,9 @@ import {
   ScanCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { ScanCommandInput } from '@aws-sdk/lib-dynamodb';
 
-import { readAllPages } from './readAllPages';
+import { readAllPages, scanAllSegments } from './readAllPages';
 import { TABLE_CARDS, TABLE_TASKS } from './tableNames';
 import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { Task, TaskHistoryEvent, TaskStatus, TaskSubject } from '../types';
@@ -422,19 +423,22 @@ async function readAllTaskPages(
   return (await readAllPages(client, command)).map((item) => cleanItem(item) as Task);
 }
 
+async function scanAllTasks(client: DynamoDBDocumentClient, input: ScanCommandInput): Promise<Task[]> {
+  return (await scanAllSegments(client, input)).map((item) => cleanItem(item) as Task);
+}
+
 function scanTasks(
   client: DynamoDBDocumentClient,
   filterParts: string[],
   values: Record<string, unknown>,
   names?: Record<string, string>,
 ): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new ScanCommand({
+  return scanAllTasks(client, {
     TableName: TABLE_TASKS,
     FilterExpression: filterParts.join(' AND '),
     ExpressionAttributeNames: names,
     ExpressionAttributeValues: values,
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
+  });
 }
 
 /**
@@ -543,6 +547,22 @@ function listTasksByCard(client: DynamoDBDocumentClient, cardId: string): Promis
 const BATCH_GET_MAX_KEYS = 100;
 const BATCH_GET_MAX_ATTEMPTS = 8;
 
+/** Only the assignees of a Card's Tasks: a Card list never needs the rows' history and snapshots. */
+async function listTaskAssigneesByCard(
+  client: DynamoDBDocumentClient,
+  cardId: string,
+): Promise<Pick<Task, 'assigneeId'>[]> {
+  const items = await readAllPages(client, (exclusiveStartKey) => new QueryCommand({
+    TableName: TABLE_TASKS,
+    IndexName: 'GSI-Card',
+    KeyConditionExpression: 'cardId = :bid',
+    ProjectionExpression: 'assigneeId',
+    ExpressionAttributeValues: { ':bid': cardId },
+    ExclusiveStartKey: exclusiveStartKey,
+  }));
+  return items as Pick<Task, 'assigneeId'>[];
+}
+
 /** Strongly consistent BatchGet of Task rows by id; missing rows are left out. */
 async function batchGetTasksConsistent(client: DynamoDBDocumentClient, ids: string[]): Promise<Task[]> {
   const tasks: Task[] = [];
@@ -650,14 +670,13 @@ interface TaskSearchRow {
  * DynamoDB still bills the Scan by item size, so callers must cache it.
  */
 async function listTaskSearchRows(client: DynamoDBDocumentClient): Promise<TaskSearchRow[]> {
-  const items = await readAllPages(client, (exclusiveStartKey) => new ScanCommand({
+  const items = await scanAllSegments(client, {
     TableName: TABLE_TASKS,
     FilterExpression: 'begins_with(PK, :prefix)',
     ProjectionExpression: 'id, description, #status, #date, cardId, assigneeId',
     ExpressionAttributeNames: { '#status': 'status', '#date': 'date' },
     ExpressionAttributeValues: { ':prefix': 'TASK#' },
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
+  });
   return items.map((item) => ({
     id: String(item.id),
     description: typeof item.description === 'string' ? item.description : '',
@@ -727,12 +746,11 @@ async function listTasksByOwner(
  * by owner, status and due date on the rows.
  */
 function listTasksUpdatedSince(client: DynamoDBDocumentClient, sinceIso: string): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new ScanCommand({
+  return scanAllTasks(client, {
     TableName: TABLE_TASKS,
     FilterExpression: 'begins_with(PK, :prefix) AND updatedAt > :since',
     ExpressionAttributeValues: { ':prefix': 'TASK#', ':since': sinceIso },
-    ExclusiveStartKey: exclusiveStartKey,
-  })).then((tasks) =>
+  }).then((tasks) =>
     tasks.sort((a, b) =>
       String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')) || String(a.id).localeCompare(String(b.id)),
     ),
@@ -795,6 +813,7 @@ export {
   listTasksByDate,
   listTasksByDateRange,
   listTasksByCard,
+  listTaskAssigneesByCard,
   listTasksByCardConsistent,
   listTasksByStatus,
   listTasksAboutSubjects,

@@ -9,6 +9,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_CARDS } from './tableNames';
 import type { Card } from '../types';
 import { readCollectionPage } from './collectionPage';
+import { scanAllSegments } from './readAllPages';
 
 type ActiveCardStage = 'preparation' | 'announced' | 'after-event';
 
@@ -603,6 +604,18 @@ interface CardPageInput {
   cursor?: unknown;
 }
 
+/** Ids of archived Cards, in a few reads however many Cards a Task list touches. */
+async function listArchivedCardIds(client: DynamoDBDocumentClient): Promise<Set<string>> {
+  const items = await scanAllSegments(client, {
+    TableName: TABLE_CARDS,
+    FilterExpression: 'begins_with(PK, :prefix) AND #status = :archived',
+    ProjectionExpression: 'id',
+    ExpressionAttributeNames: { '#status': 'status' },
+    ExpressionAttributeValues: { ':prefix': 'CARD#', ':archived': 'archived' },
+  });
+  return new Set(items.map((item) => String(item.id)));
+}
+
 /**
  * Read one client-facing Card page. The owner predicate stays in memory so a
  * physical page containing only other owners cannot end the filtered traversal.
@@ -647,6 +660,7 @@ export {
   archiveCard,
   unarchiveCard,
   listCardsPage,
+  listArchivedCardIds,
   listAllCards,
   resolveCardIdPrefix,
   isShortCardId,

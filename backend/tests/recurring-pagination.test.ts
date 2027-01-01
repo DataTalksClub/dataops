@@ -20,6 +20,8 @@ function pagedClient(match: Record<string, unknown>, calls: Array<Record<string,
   ];
   return {
     async send(command: { input: Record<string, unknown> }) {
+      // A segmented Scan reads the same pages in segment 0; the other segments are empty.
+      if (command.input.Segment) return { Items: [] };
       calls.push(command.input);
       const page = pages[calls.length - 1];
       if (!page) throw new Error('Unexpected extra DynamoDB page');

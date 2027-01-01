@@ -891,3 +891,44 @@ describe('portal API request telemetry', () => {
     }
   });
 });
+
+describe('slow API request log', () => {
+  async function run(durationMs: number): Promise<Record<string, unknown>[]> {
+    const lines: Record<string, unknown>[] = [];
+    const warn = console.warn;
+    console.warn = (line: string) => { lines.push(JSON.parse(line)); };
+    try {
+      let now = 0;
+      await withApiRequestTelemetry(
+        {
+          httpMethod: 'GET',
+          path: '/api/tasks/private-slug',
+          headers: {},
+          body: null,
+          queryStringParameters: { owner: 'someone@example.com', 'secret-name': 'x' },
+        },
+        {},
+        async () => ({ statusCode: 200, headers: {}, body: '{}' }),
+        { monotonicClock: () => { const value = now; now = durationMs; return value; }, emit: () => {} },
+      );
+    } finally {
+      console.warn = warn;
+    }
+    return lines;
+  }
+
+  it('names the route shape and parameter names of a slow request, never values', async () => {
+    const [line, ...rest] = await run(1500);
+    assert.equal(rest.length, 0);
+    assert.equal(line.event, 'api_request_slow');
+    assert.equal(line.route, '/api/tasks/:id');
+    assert.deepEqual(line.params, ['owner']);
+    assert.equal(line.durationMs, 1500);
+    assert.match(String(line.timing), /^total;dur=/);
+    assert.doesNotMatch(JSON.stringify(line), /private-slug|example\.com|secret-name/);
+  });
+
+  it('stays silent for a fast request', async () => {
+    assert.deepEqual(await run(900), []);
+  });
+});

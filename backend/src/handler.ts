@@ -43,6 +43,7 @@ import type { ApiErrorClass, ApiRequestMetricEmitter } from './apiRequestTelemet
 import {
   currentRequestError,
   logApiRequestFailure,
+  logSlowApiRequest,
   runWithRequestErrorScope,
 } from './requestErrorLog';
 
@@ -274,6 +275,17 @@ async function withApiRequestTelemetry(
         responseError: response.body,
       });
     }
+    logSlowApiRequest({
+      method,
+      path: event.path,
+      query: event.queryStringParameters,
+      feature,
+      statusCode: correlatedResponse.statusCode,
+      durationMs,
+      requestId,
+      coldStart,
+      response: correlatedResponse,
+    });
     emitMetric({
       feature,
       actor,

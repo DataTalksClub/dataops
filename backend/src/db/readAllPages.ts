@@ -1,4 +1,5 @@
-import type { DynamoDBDocumentClient, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { ScanCommand } from '@aws-sdk/lib-dynamodb';
+import type { DynamoDBDocumentClient, QueryCommand, ScanCommandInput } from '@aws-sdk/lib-dynamodb';
 
 const MAX_READ_PAGES = 200;
 
@@ -25,4 +26,27 @@ export async function readAllPages(
     }
   } while (exclusiveStartKey);
   return items;
+}
+
+/** Enough concurrent segments to turn a table of tens of pages into a few round trips each. */
+const SCAN_SEGMENTS = 8;
+
+/**
+ * readAllPages for a whole-table Scan, split into concurrent segments: a
+ * filter drops rows only after each page is read, so a sequential Scan costs
+ * one round trip per MB of table. Segments are contiguous hash ranges, so
+ * joining them in segment order keeps the sequential Scan's row order.
+ */
+export async function scanAllSegments(
+  client: DynamoDBDocumentClient,
+  input: ScanCommandInput,
+): Promise<Record<string, unknown>[]> {
+  const segments = await Promise.all(Array.from({ length: SCAN_SEGMENTS }, (_, segment) =>
+    readAllPages(client, (exclusiveStartKey) => new ScanCommand({
+      ...input,
+      Segment: segment,
+      TotalSegments: SCAN_SEGMENTS,
+      ExclusiveStartKey: exclusiveStartKey,
+    }))));
+  return segments.flat();
 }

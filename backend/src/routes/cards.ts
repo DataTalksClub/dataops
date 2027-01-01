@@ -62,7 +62,7 @@ import {
   validateCardRefs,
 } from '../cards/createCard';
 import { resolveTemplateConditionalValidation } from '../cards/conditionalRequired';
-import { listTasksByCard, listTasksByCardConsistent } from '../db/tasks';
+import { listTaskAssigneesByCard, listTasksByCard, listTasksByCardConsistent } from '../db/tasks';
 import {
   ensureEventRescheduleTask,
   EVENT_RESCHEDULE_CHECKLIST_ID,
@@ -654,9 +654,9 @@ async function handleCollection(
 
     // Query tasks for the cards on this page using GSI-Card instead of scanning the full table
     const perCardTasks = await Promise.all(
-      cardPage.items.map((card) => listTasksByCard(client, card.id)),
+      cardPage.items.map((card) => listTaskAssigneesByCard(client, card.id)),
     );
-    const tasksByCardId = new Map<string, Task[]>();
+    const tasksByCardId = new Map<string, Pick<Task, 'assigneeId'>[]>();
     for (let index = 0; index < cardPage.items.length; index++) {
       tasksByCardId.set(cardPage.items[index].id, perCardTasks[index]);
     }
