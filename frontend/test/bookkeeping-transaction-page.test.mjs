@@ -61,7 +61,7 @@ test("the record answer becomes what the page shows: the files, the statement ma
 
 test("the page reads its record and its suggestions together, and never the ledger", () => {
   const source = readFileSync(new URL("../src/surfaces/finance/bookkeeping-transaction-page.js", import.meta.url), "utf8");
-  assert.match(source, /Promise\.allSettled\(\[api\(`\$\{path\}\/record`\), api\(`\$\{path\}\/suggestions`\)\]\)/);
+  assert.match(source, /const record = api\(`\$\{path\}\/record`\);\s+const suggested = api\(`\$\{path\}\/suggestions`\)/);
   assert.doesNotMatch(source, /api\("\/transactions"\)|api\("\/documents"\)|api\("\/links"\)(?!,)|\/api\/reconcile\/months/);
   assert.match(source, /recordSkeletonMarkup\("Loading transaction"\)/);
 });

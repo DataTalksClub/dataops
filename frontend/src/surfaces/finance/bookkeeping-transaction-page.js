@@ -57,6 +57,7 @@ export async function mountTransactionPage(root, context, id) {
 
   let view = null;
   let suggestions = null;
+  let generation = 0;
   const primaryDocument = () => view?.invoices[0] || null;
   const pdf = createDocumentColumn({
     page, escapeHtml, alive,
@@ -78,11 +79,8 @@ export async function mountTransactionPage(root, context, id) {
   root.append(picker);
 
   const form = () => page.querySelector("[data-tx-fields]");
-  function paint({ focus = false } = {}) {
-    const held = heldInput(page);
-    const shownDocument = page.querySelector("[data-tx-record]")?.dataset.txDocument || "";
-    const nextDocument = String(primaryDocument()?.id || "");
-    page.innerHTML = transactionRecordMarkup({
+  function recordMarkup() {
+    return transactionRecordMarkup({
       ...view,
       suggestions,
       origin,
@@ -92,6 +90,12 @@ export async function mountTransactionPage(root, context, id) {
       escape: escapeHtml,
       formatAmount,
     });
+  }
+  function paint({ focus = false } = {}) {
+    const held = heldInput(page);
+    const shownDocument = page.querySelector("[data-tx-record]")?.dataset.txDocument || "";
+    const nextDocument = String(primaryDocument()?.id || "");
+    page.innerHTML = recordMarkup();
     const article = page.querySelector("[data-tx-record]");
     article.dataset.txDocument = nextDocument;
     setRouteTitle?.(view.transaction.counterparty || "Transaction");
@@ -104,12 +108,52 @@ export async function mountTransactionPage(root, context, id) {
     pdf.watch(article);
   }
 
-  async function read() {
-    // One wave: the record and what may belong to it.
-    const [record, suggested] = await Promise.allSettled([api(`${path}/record`), api(`${path}/suggestions`)]);
-    if (record.status === "rejected") throw record.reason;
-    view = transactionRecordView(record.value);
-    suggestions = suggested.status === "fulfilled" ? suggested.value || {} : { failed: true };
+  function paintSuggestions() {
+    // Suggestions can change the next step. Patch just those areas so the
+    // editor and the document iframe stay in place while the operator uses them.
+    const template = documentRef.createElement("template");
+    template.innerHTML = recordMarkup();
+    const next = page.querySelector("[data-tx-next]");
+    const updatedNext = template.content.querySelector("[data-tx-next]");
+    if (next && updatedNext && next.outerHTML !== updatedNext.outerHTML) {
+      const uploadFocused = next.querySelector("[data-tx-upload]") === documentRef.activeElement;
+      next.replaceWith(updatedNext);
+      if (uploadFocused) updatedNext.querySelector("[data-tx-upload]")?.focus({ preventScroll: true });
+    }
+    const status = page.querySelector("[data-tx-suggestions]");
+    const matches = template.content.querySelector("[data-tx-suggestions]");
+    if (status && matches) status.replaceWith(matches);
+    else status?.remove();
+    const other = template.content.querySelector('[data-tx-disclosure="suggestions"]');
+    if (!other) return;
+    const main = page.querySelector("[data-tx-record] .dk-record__main");
+    const group = main?.querySelector(".dk-disclosures");
+    if (group) group.append(other);
+    else main?.append(other.parentElement);
+  }
+
+  async function read({ focus = false } = {}) {
+    const mine = ++generation;
+    const current = () => alive() && mine === generation;
+    const record = api(`${path}/record`);
+    const suggested = api(`${path}/suggestions`).then((value) => value || {}, () => ({ failed: true }));
+    let result;
+    try {
+      result = await record;
+    } catch (error) {
+      if (current()) throw error;
+      return false;
+    }
+    if (!current()) return false;
+    view = transactionRecordView(result);
+    suggestions = { pending: true };
+    paint({ focus });
+    void suggested.then((value) => {
+      if (!current()) return;
+      suggestions = value;
+      paintSuggestions();
+    });
+    return true;
   }
   async function load() {
     say();
@@ -117,7 +161,7 @@ export async function mountTransactionPage(root, context, id) {
     pdf.reset();
     page.innerHTML = recordSkeletonMarkup("Loading transaction");
     try {
-      await read();
+      await read({ focus: true });
     } catch (error) {
       if (!alive()) return;
       const missing = error?.status === 404;
@@ -130,17 +174,13 @@ export async function mountTransactionPage(root, context, id) {
       setRouteTitle?.(missing ? "Transaction not found" : "Transaction unavailable");
       return;
     }
-    if (alive()) paint({ focus: true });
   }
   // A change, then the record as the server now holds it, then one line that says what happened.
   async function act(change, done, failed) {
     try {
       const result = await change();
       if (result === false) return;
-      await read();
-      if (!alive()) return;
-      paint();
-      say(done);
+      if (await read()) say(done);
     } catch (error) {
       if (alive()) say(`${failed}: ${error.message}`, "danger");
     }

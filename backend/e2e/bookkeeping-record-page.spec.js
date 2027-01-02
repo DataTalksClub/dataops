@@ -101,6 +101,34 @@ test('every row of a month opens the same record page, by a real link, and the w
   await context.close();
 });
 
+test('a transaction opens before suggested matches and accepts edits while they load', async ({ browser }) => {
+  const { context, page, errors } = await open(browser);
+  const id = books.bare.id;
+  let releaseSuggestions;
+  const delayed = new Promise((resolve) => { releaseSuggestions = resolve; });
+  try {
+    await page.route(`**/api/bookkeeping/transactions/${id}/suggestions`, async (route) => {
+      await delayed;
+      await route.fulfill({ json: { documents: [{ id: 'synthetic-suggestion', filename: 'synthetic-suggestion.pdf' }] } });
+    });
+    await page.goto(transactionUrl(id));
+    await expect(record(page).locator('h1')).toHaveText('Example Cafe');
+    await expect(record(page).getByText('Loading suggestions…')).toBeVisible();
+    const description = record(page).getByRole('textbox', { name: 'What for' });
+    await description.fill('Synthetic unsaved change');
+    await description.evaluate((input) => input.setSelectionRange(2, 8));
+    releaseSuggestions();
+    await expect(record(page).getByRole('button', { name: 'Attach', exact: true })).toBeVisible();
+    await expect(description).toHaveValue('Synthetic unsaved change');
+    await expect(description).toBeFocused();
+    expect(await description.evaluate((input) => [input.selectionStart, input.selectionEnd])).toEqual([2, 8]);
+    expect(errors).toEqual([]);
+  } finally {
+    releaseSuggestions();
+    await context.close();
+  }
+});
+
 test('the address of a transaction opens it in one wave with its document beside it, and never reads the ledger', async ({ browser }) => {
   const { context, page, errors } = await open(browser);
   await readInBooksYear(page);

@@ -409,9 +409,11 @@ export function transactionRecordMarkup({
   ].filter(Boolean).join("");
   const mainHtml = [
     view.needsInvoice && found ? recordLayout.sectionMarkup({ title: "Suggested matches", attributes: "data-tx-suggestions", bodyHtml: suggestionList }) : "",
-    view.needsInvoice && suggestions?.failed ? recordLayout.sectionMarkup({
+    !view.voided && (suggestions?.pending || suggestions?.failed) ? recordLayout.sectionMarkup({
       title: "Suggested matches", attributes: "data-tx-suggestions",
-      bodyHtml: '<p class="bk-tx-note" role="status">Suggestions could not be loaded.</p>',
+      bodyHtml: suggestions.pending
+        ? '<p class="bk-tx-note" role="status">Loading suggestions…</p>'
+        : '<p class="bk-tx-note" role="status">Suggestions could not be loaded.</p>',
     }) : "",
     // The first file is shown beside the record; the others open by name.
     others.length ? recordLayout.sectionMarkup({
