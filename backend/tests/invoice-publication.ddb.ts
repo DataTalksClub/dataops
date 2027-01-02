@@ -192,3 +192,40 @@ test('real DynamoDB TransactWriteItems atomically applies EUR component correcti
   assert.equal(monthAfter.version,4);
   assert.equal(monthAfter.log.at(-1)?.action,'correct-eur-components');
 });
+
+test('zero invoice verifies through both corrected and saved draft paths', async () => {
+  for (const verified of [true, false]) {
+    const { record } = await stage('zero-' + verified);
+    const draft = structuredClone(record);
+    Object.assign(draft.fields, { currency: 'USD', amount: '0.00', netAmount: '0.00', vatAmount: '0.00' });
+    delete draft.fields.amountEur;
+    draft.revision++;
+    await saveInvoice(client, draft, record);
+    const path = '/api/bookkeeping/invoices/' + draft.id;
+    const edit = (amountEur: unknown) => handleInvoiceRoutes(path, 'PUT', {
+      headers: {}, body: JSON.stringify({ revision: draft.revision, fields: { amountEur }, verified })
+    }, client, true);
+    for (const invalid of ['-1', 'abc', '1e2', '0.000', '', 0]) {
+      assert.equal((await edit(invalid)).statusCode, 400);
+    }
+    if (verified) {
+      assert.equal((await edit('1.00')).statusCode, 409);
+      assert.equal((await edit(null)).statusCode, 409);
+    }
+    let response = await edit(verified ? '0' : '0.00');
+    assert.equal(response.statusCode, 200, response.body);
+    if (!verified) {
+      response = await handleInvoiceRoutes(path + '/verify', 'POST', {
+        headers: {}, body: JSON.stringify({ revision: draft.revision + 1 })
+      }, client, true);
+    }
+    assert.equal(response.statusCode, 200, response.body);
+    const result = JSON.parse(response.body);
+    assert.equal(result.status, 'confirmed');
+    assert.equal(result.publicationStatus, 'complete');
+    assert.deepEqual(result.missingEvidence, []);
+    assert.equal(result.fields.grossAmountEur, '0.00');
+    assert.equal(result.fields.netAmountEur, '0.00');
+    assert.equal(result.fields.vatAmountEur, '0.00');
+  }
+});

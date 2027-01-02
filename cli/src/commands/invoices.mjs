@@ -18,7 +18,8 @@ Usage
     [--account-context CONTEXT] [--archive-required true|false] [--verified]
     Other fields: transaction-date, description, amount, currency, statement-ref,
     quantity, subtype, period, category, comment, vat-id, archive-exception-reason.
-  dataops invoices verify <id> --revision N   Verify invoice/payment values and publish automatically
+  dataops invoices verify <id> --revision N [--amount N] [--amount-eur N]
+    Verify and publish automatically. Use 0 for a documented zero total.
   dataops invoices confirm <id> --revision N  Existing explicit verification action
   dataops invoices reject <id> --revision N [--reason NOTE]
   dataops invoices retry <id> --revision N
@@ -61,12 +62,17 @@ export async function processIntake(args, io) {
   return show(await client(args).post(`${base}/process`, { intakeItemId: String(args.intakeItemId) }), args, io);
 }
 export async function edit(args, io) {
+  if (args.verified !== undefined && ![true, "true", "false"].includes(args.verified))
+    throw new Error("--verified must be true or false.");
+  const verified = args.verified === true || args.verified === "true";
   const fields = {};
   for (const name of fieldNames) if (args[name] !== undefined) {
     let value = args[name];
     if (["amount", "amountEur"].includes(name)) {
       if (typeof value !== "string") throw new Error(`--${name} needs a decimal amount.`);
       value = value.trim() || null;
+      if (value === null ? verified : !/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(value))
+        throw new Error(`--${name === "amountEur" ? "amount-eur" : "amount"} needs a non-negative decimal with up to two decimal places.`);
     } else if (name === "quantity") {
       value = value === "" ? null : typeof value === "string" ? Number(value) : NaN;
       if (value !== null && (!Number.isSafeInteger(value) || value < 1)) throw new Error(`--${name} must be a positive integer.`);
@@ -77,15 +83,15 @@ export async function edit(args, io) {
     fields[name] = value;
   }
   if (!Object.keys(fields).length) throw new Error("Pass at least one invoice field to correct.");
-  if (args.verified !== undefined && ![true, "true", "false"].includes(args.verified))
-    throw new Error("--verified must be true or false.");
-  const verified = args.verified === true || args.verified === "true";
   return show(await client(args).put(`${base}/${id(args)}`, { revision: revision(args), fields, ...(verified ? { verified: true } : {}) }), args, io);
 }
 async function action(name, args, io) {
   return show(await client(args).post(`${base}/${id(args)}/${name}`, { revision: revision(args), ...(args.reason ? { reason: String(args.reason) } : {}) }), args, io);
 }
-export const verify = (args, io) => action("verify", args, io);
+export const verify = (args, io) =>
+  args.amount !== undefined || args.amountEur !== undefined
+    ? edit({ ...args, verified: true }, io)
+    : action("verify", args, io);
 export const confirm = (args, io) => action("confirm", args, io);
 export const reject = (args, io) => action("reject", args, io);
 export const retry = (args, io) => action("retry", args, io);

@@ -35,7 +35,7 @@ export function validCurrency(value: string): boolean { return currencies.has(va
 export function date(value: unknown): boolean {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
 }
-export function money(value: unknown): boolean { return typeof value === 'string' && /^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(value) && Number(value) > 0; }
+export function money(value: unknown): boolean { return typeof value === 'string' && /^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(value); }
 export function validateFields(value: unknown): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ['fields'];
   const errors: string[] = [];
@@ -46,7 +46,7 @@ export function validateFields(value: unknown): string[] {
     else if (name === 'quantity') { if (!Number.isSafeInteger(child) || Number(child) < 1) errors.push(name); }
     else if (typeof child !== 'string' || child.length > 500 || /[\x00-\x1f]/.test(child)) errors.push(name);
     else if (child && ['transactionDate','paidDate','exchangeRateDate'].includes(name) && !date(child)) errors.push(name);
-    else if (child && ['amount','amountEur'].includes(name) && !money(child)) errors.push(name);
+    else if (['amount','amountEur'].includes(name) && !money(child)) errors.push(name);
     else if (child && ['currency','vatCurrency'].includes(name) && !validCurrency(child)) errors.push(name);
     else if (child && ['netAmount','vatAmount','grossAmountEur','netAmountEur','vatAmountEur'].includes(name) && !/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/.test(child)) errors.push(name);
     else if (child && name === 'vatRate' && (!/^\d{1,2}(\.\d{1,2})?$/.test(child) || Number(child)>50)) errors.push(name);
@@ -60,6 +60,10 @@ export function missingEvidence(f: InvoiceFields): string[] {
   if (!date(f.paidDate)) missing.push('paidDate');
   if (!money(f.amount)) missing.push('amount');
   if (!money(f.amountEur)) missing.push('amountEur');
+  else if (money(f.amount) && (Number(f.amount) === 0) !== (Number(f.amountEur) === 0)) {
+    // A zero total cannot stand in for an unknown conversion on a paid invoice.
+    missing.push('amountEur');
+  }
   if (!validCurrency(f.currency || '')) missing.push('currency');
   if (f.archiveRequired === false && !f.archiveExceptionReason?.trim()) missing.push('archiveExceptionReason');
   return missing;

@@ -37,13 +37,19 @@ export type EurDerivation = { ok: true; components: EurComponents } | { ok: fals
 export function deriveEurComponents(fields: EurComponentFields): EurDerivation {
   const amount = textToCents(fields.amount);
   const gross = textToCents(fields.amountEur);
-  if (!amount || amount <= 0n) return { ok: false, error: 'amount must be a positive 2-decimal value' };
-  if (!gross || gross <= 0n) return { ok: false, error: 'amountEur must be a positive 2-decimal value' };
+  if (amount === null) return { ok: false, error: 'amount must be a non-negative 2-decimal value' };
+  if (gross === null) return { ok: false, error: 'amountEur must be a non-negative 2-decimal value' };
   const components: EurComponents = { grossAmountEur: centsToText(gross) };
   const net = fields.netAmount == null || fields.netAmount === '' ? undefined : textToCents(fields.netAmount);
   const vat = fields.vatAmount == null || fields.vatAmount === '' ? undefined : textToCents(fields.vatAmount);
   if (net === null) return { ok: false, error: 'netAmount is not a valid 2-decimal value' };
   if (vat === null) return { ok: false, error: 'vatAmount is not a valid 2-decimal value' };
+  if (amount === 0n || gross === 0n) {
+    if (amount !== gross || net || vat) return { ok: false, error: 'zero totals require zero amounts and components' };
+    if (net !== undefined) components.netAmountEur = '0.00';
+    if (vat !== undefined) components.vatAmountEur = '0.00';
+    return { ok: true, components };
+  }
   if (vat !== undefined) components.vatAmountEur = centsToText(ratio(gross * vat, amount));
   if (net !== undefined) {
     // net + vat = gross in the original currency: net absorbs the rounding remainder so the parts sum exactly.

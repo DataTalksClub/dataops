@@ -68,6 +68,21 @@ test("edit --verified declares verification separately from decimal expense fiel
     assert.deepEqual(sent, { revision: 1, fields: { amountEur: "10.50" }, verified: true });
     assert.equal(await run(["invoices", "edit", "invoice-demo", "--revision", "1", "--amount-eur", "10.50", "--verified=false", "--json"], { log() {}, error() {} }), 0);
     assert.deepEqual(sent, { revision: 1, fields: { amountEur: "10.50" } });
+    for (const command of [["edit", "--verified"], ["verify"]]) {
+      const [verb, ...flags] = command;
+      const args = ["invoices", verb, "invoice-demo", "--revision", "1", ...flags, "--json", "--amount-eur"];
+      const io = { log() {}, error() {} };
+      for (const zero of ["0", "0.00"]) {
+        sent = undefined;
+        assert.equal(await run([...args, zero], io), 0);
+        assert.deepEqual(sent, { revision: 1, fields: { amountEur: zero }, verified: true });
+      }
+      for (const bad of ["-1", "abc", "0.000", "1e2", " "]) {
+        sent = undefined;
+        assert.equal(await run([...args, bad], io), 1);
+        assert.equal(sent, undefined);
+      }
+    }
   } finally {
     globalThis.fetch = originalFetch;
     if (oldToken === undefined) delete process.env.DATAOPS_TOKEN; else process.env.DATAOPS_TOKEN = oldToken;
