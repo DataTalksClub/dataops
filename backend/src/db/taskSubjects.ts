@@ -1,4 +1,4 @@
-import { QueryCommand, type DynamoDBDocumentClient, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import type { Task, TaskSubject, TaskSubjectType } from '../types';
 import { getPlan } from '../plans/store';
@@ -7,7 +7,6 @@ import { getCrmRecord } from './sponsorCrm';
 import { listOpenSponsorDealTasks, listTasksAboutSubjects } from './tasks';
 import { readAllPages } from './readAllPages';
 import { TABLE_TASKS } from './tableNames';
-import { berlinDaysBefore } from '../crmWorkspace/berlin';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
@@ -122,11 +121,9 @@ export type PipelineTask = Pick<Task,
 >;
 
 /** A pipeline row needs only the task's next-action fields. */
-export async function listPipelineDealTasks(client: DynamoDBDocumentClient, today: string): Promise<Map<string, PipelineTask[]>> {
-  const deadlines = [1095, 730, 540, 455, 365, 270, 180, 120, 90, 60, 30, 21, 14, 7, 3, 0, -7, -30, -90, -365]
-    .map((offset) => berlinDaysBefore(today, offset));
-  const reads = await Promise.all(['todo', 'waiting'].map(async (status) => {
-    const input: QueryCommandInput = {
+export async function listPipelineDealTasks(client: DynamoDBDocumentClient): Promise<Map<string, PipelineTask[]>> {
+  const reads = await Promise.all(['todo', 'waiting'].map((status) =>
+    readAllPages(client, (ExclusiveStartKey) => new QueryCommand({
       TableName: TABLE_TASKS,
       IndexName: 'GSI-Status',
       KeyConditionExpression: '#s = :status',
@@ -134,42 +131,8 @@ export async function listPipelineDealTasks(client: DynamoDBDocumentClient, toda
       ProjectionExpression: '#id, cardId, subject, adoptedSponsorDealId, #date, #s, description, assigneeId, waitingFor, followUpAt, snoozedUntil, notBeforeAt',
       ExpressionAttributeNames: { '#id': 'id', '#s': 'status', '#date': 'date', '#type': 'type' },
       ExpressionAttributeValues: { ':status': status, ':deal': 'sponsor-deal' },
-    };
-    const first = await client.send(new QueryCommand(input));
-    if (!first.LastEvaluatedKey) return first.Items || [];
-
-    // Resume the first date range with the full cursor, including tasks that
-    // share its date. The other ranges use independent index queries so a
-    // large backlog doesn't turn into one round trip per page in series.
-    const cursor = first.LastEvaluatedKey;
-    const boundaries = deadlines.filter((day) => typeof cursor.date === 'string' && day > cursor.date);
-    const ranges = await Promise.all(Array.from({ length: boundaries.length + 1 }, async (_, i) => {
-      const after = boundaries[i - 1];
-      const through = boundaries[i];
-      let condition = '';
-      const values = { ...input.ExpressionAttributeValues };
-      if (after && through) {
-        condition = ' AND #date BETWEEN :after AND :through';
-        values[':after'] = after;
-        values[':through'] = through;
-      } else if (through) {
-        condition = ' AND #date <= :through';
-        values[':through'] = through;
-      } else if (after) {
-        condition = ' AND #date > :after';
-        values[':after'] = after;
-      }
-      const rows = await readAllPages(client, (ExclusiveStartKey) => new QueryCommand({
-        ...input,
-        KeyConditionExpression: input.KeyConditionExpression + condition,
-        ExpressionAttributeValues: values,
-        ExclusiveStartKey: ExclusiveStartKey ?? (i === 0 ? cursor : undefined),
-      }));
-      // BETWEEN is inclusive, so only the preceding range owns the shared day.
-      return after && through ? rows.filter((row) => row.date !== after) : rows;
-    }));
-    return [...(first.Items || []), ...ranges.flat()];
-  }));
+      ExclusiveStartKey,
+    }))));
   return groupDealTasks(reads.flat() as PipelineTask[]);
 }
 

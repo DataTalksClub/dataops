@@ -60,7 +60,7 @@ async function portfolioSources(client: DynamoDBDocumentClient, today: string): 
   const dealRead = listCrmRecords(client, 'deal');
   const [organizations, contacts, deals, deliverables, tasks, facts] = await Promise.all([
     listCrmRecords(client, 'organization'), listCrmRecords(client, 'contact'),
-    dealRead, listCrmRecords(client, 'deliverable'), listPipelineDealTasks(client, today),
+    dealRead, listCrmRecords(client, 'deliverable'), listPipelineDealTasks(client),
     listDealMoneyStates(client, today, dealRead),
   ]);
   return { organizations, contacts, deals, deliverables, tasks, facts };

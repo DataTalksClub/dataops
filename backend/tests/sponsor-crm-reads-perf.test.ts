@@ -16,6 +16,10 @@ const record = (id: string, fields: Record<string, unknown> = {}) => ({ id, vers
 const deal = record('deal', { status: 'agreed', organizationId: 'company' });
 const company = record('company', { displayName: 'Synthetic Company' });
 const task = record('task', { date: today, taskHistory: [], status: 'todo', subject: { type: 'sponsor-deal', id: deal.id } });
+const adopted = record('adopted-task', {
+  date: today, taskHistory: [], status: 'waiting', cardId: 'adoption-card',
+  adoptedSponsorDealId: deal.id, followUpAt: '2027-01-01', waitingFor: 'review', description: 'Synthetic follow-up',
+});
 const state = {
   recordType: 'sponsor-finance', dealId: deal.id, issuedOn: '2026-12-01',
   amountDue: '100.00', currency: 'EUR', invoiceRequirement: 'required', paymentLinkIds: [], dueOn: '2026-12-31',
@@ -47,15 +51,15 @@ function profileClient(currentHolds = holds) {
         if (name === 'ScanCommand') {
           return page < 6 ? { LastEvaluatedKey: { page: page + 1 } } : {};
         }
-        if (values[':status'] !== 'todo') return { Items: [] };
-        const position = backlogPages.findIndex((date, index) =>
-          (cursor === undefined || index > cursor.position)
-          && (!values[':after'] || (values[':through'] ? date >= values[':after'] : date > values[':after']))
-          && (!values[':through'] || date <= values[':through']));
-        if (position === -1) return { Items: [] };
+        const project = (row: typeof task | typeof adopted) => Object.fromEntries(
+          Object.entries(row).filter(([field]) => !command.input.ProjectionExpression || command.input.ProjectionExpression
+            .split(', ').some((name: string) => (command.input.ExpressionAttributeNames?.[name] || name) === field)),
+        );
+        if (values[':status'] === 'waiting') return { Items: [project(adopted)] };
+        const position = cursor === undefined ? 0 : cursor.position + 1;
         const date = backlogPages[position];
         return {
-          Items: date === task.date ? [task] : [],
+          Items: date === task.date ? [project(task)] : [],
           ...(position + 1 < backlogPages.length ? { LastEvaluatedKey: { date, position } } : {}),
         };
       }
@@ -90,11 +94,13 @@ it('profiles CRM read paths and preserves their synthetic responses', async (t) 
   };
 
   const { result: pipeline, calls: pipelineCalls } = await measure('pipeline', (client) => sponsorPipeline(client, { view: 'all' }, today));
-  assert.equal(pipeline.items[0]?.nextTask?.id, task.id);
+  assert.equal(pipeline.items[0]?.nextTask?.id, adopted.id);
+  assert.equal(pipeline.items[0]?.nextTask?.date, adopted.followUpAt);
+  assert.equal(pipeline.items[0]?.nextTask?.description, adopted.description);
   assert.equal(pipeline.items[0]?.money, 'overdue');
   assert.equal(pipeline.items[0]?.stage, 'invoiced');
   assert.equal(pipelineCalls.get(TABLE_TASKS + '/ScanCommand') ?? 0, 0);
-  assert.ok((pipelineCalls.get(TABLE_TASKS + '/QueryCommand') ?? 0) > 2, 'paginates the status index');
+  assert.equal(pipelineCalls.get(TABLE_TASKS + '/QueryCommand'), 31, 'drains the two status partitions');
 
   const { result: companies, calls: companyCalls } = await measure('companies', (client) => listCompanies(client, { today }));
   assert.equal(companies.status, 200);
