@@ -19,12 +19,21 @@
  */
 import {PutObjectCommand} from '@aws-sdk/client-s3';
 import type {KnowledgeStore} from '../docs/knowledgeStore';
-import { writeEmbeddedMetric } from '../embeddedMetrics';
+import {
+  publishEmbeddedMetricData,
+  writeEmbeddedMetric,
+  type DirectCloudWatchMetricDeps,
+  type EmbeddedMetricRecord,
+} from '../embeddedMetrics';
 import { MIRROR_LAST_REPORT_KEY } from './repoBackupFreshness';
 
 export const MIRROR_JOB = 'knowledge-mirror';
 
 export interface MirrorHeartbeat { outcome: 'success' | 'failure'; revision: string; commit: string; }
+
+export interface MirrorHeartbeatDeps extends DirectCloudWatchMetricDeps {
+  now?: () => number;
+}
 
 export function parseMirrorHeartbeat(body: string | null | undefined): MirrorHeartbeat | null {
   let parsed: unknown;
@@ -36,11 +45,16 @@ export function parseMirrorHeartbeat(body: string | null | undefined): MirrorHea
   return { outcome, revision: text(revision), commit: text(commit) };
 }
 
-export async function recordMirrorHeartbeat(store: Pick<KnowledgeStore, 'bucket' | 'client'>, heartbeat: MirrorHeartbeat): Promise<void> {
+export async function recordMirrorHeartbeat(
+  store: Pick<KnowledgeStore, 'bucket' | 'client'>,
+  heartbeat: MirrorHeartbeat,
+  deps: MirrorHeartbeatDeps = {},
+): Promise<void> {
   const success = heartbeat.outcome === 'success';
-  writeEmbeddedMetric({
+  const now = deps.now ? deps.now() : Date.now();
+  const metricRecord: EmbeddedMetricRecord = {
     _aws: {
-      Timestamp: Date.now(),
+      Timestamp: now,
       CloudWatchMetrics: [{ Namespace: 'DataOps/Knowledge', Dimensions: [['Job']], Metrics: [{ Name: 'Success', Unit: 'Count' }, { Name: 'Failure', Unit: 'Count' }] }],
     },
     Job: MIRROR_JOB,
@@ -48,13 +62,21 @@ export async function recordMirrorHeartbeat(store: Pick<KnowledgeStore, 'bucket'
     Failure: success ? 0 : 1,
     revision: heartbeat.revision,
     commit: heartbeat.commit,
-  });
+  };
+  writeEmbeddedMetric(metricRecord);
   // The freshness check only reads the commit; keep the whole report for
   // operators inspecting the object.
   await store.client.send(new PutObjectCommand({
     Bucket: store.bucket,
     Key: MIRROR_LAST_REPORT_KEY,
-    Body: JSON.stringify({ ...heartbeat, at: new Date().toISOString() }),
+    Body: JSON.stringify({ ...heartbeat, at: new Date(now).toISOString() }),
     ContentType: 'application/json',
   }));
+  // Outside AWS Lambda (e.g. Contabo container), stdout EMF is not ingested
+  // into CloudWatch Logs, so publish the alarm metrics directly.
+  try {
+    await publishEmbeddedMetricData(metricRecord, deps);
+  } catch (error) {
+    console.error(`Could not publish ${MIRROR_JOB} CloudWatch metric: ${(error as Error)?.message || 'unknown error'}`);
+  }
 }
