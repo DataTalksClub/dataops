@@ -2,6 +2,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
+import { timed, timedSync } from '../requestTiming';
 import { projectTask, projectTasks } from '../identity/projections';
 import { attachPrerequisites, normalizeDependsOn } from '../db/taskDependencies';
 import { attachSubjects, parseTaskSubject } from '../db/taskSubjects';
@@ -165,6 +166,15 @@ function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
 
 const SEARCH_DEFAULT_LIMIT = 50;
 const SEARCH_MAX_LIMIT = 200;
+
+/** An archived Card hides its open Tasks from queues, while closed Tasks stay in history. */
+async function hideArchivedCardTasks(client: DynamoDBDocumentClient, tasks: Task[]): Promise<Task[]> {
+  const openCardId = (task: Task) => task.status === 'todo' || task.status === 'waiting' ? task.cardId : undefined;
+  const ids = tasks.map(openCardId).filter((id): id is string => Boolean(id));
+  if (ids.length === 0) return tasks;
+  const archived = await listArchivedCardIds(client, ids);
+  return archived.size === 0 ? tasks : tasks.filter((task) => !archived.has(openCardId(task) || ''));
+}
 
 /**
  * List rows are summaries: append-only transition history stays complete
@@ -712,8 +722,10 @@ export async function handleTaskRoutes(
     const snapshotBinding = JSON.stringify(binding);
     async function ownerListResponse(loadSource: () => Promise<Task[]>): Promise<LambdaResponse> {
       const snapshot = takeListSnapshot(snapshotId, snapshotBinding);
-      const { tasks: matchingTasks, prereqsAttached } = snapshot || await matchingListTasks(await loadSource());
-      return listPageResponse(matchingTasks, prereqsAttached, snapshot ? snapshotId : undefined);
+      if (snapshot) return listPageResponse(snapshot.tasks, snapshot.prereqsAttached, snapshotId);
+      const source = await timed('task-source', loadSource);
+      const { tasks: matchingTasks, prereqsAttached } = await timed('task-eligibility', () => matchingListTasks(source));
+      return listPageResponse(matchingTasks, prereqsAttached, undefined);
     }
 
     async function matchingListTasks(tasks: Task[]): Promise<{ tasks: Task[]; prereqsAttached: boolean }> {
@@ -733,22 +745,8 @@ export async function handleTaskRoutes(
         && matchesBrowserRequirementFilter(task.browserRequirement, browserFilter)
       ));
 
-      // An archived (paused or done) Card hides its open Tasks from queue
-      // views. An explicit --card/--cardIds read still shows them so the
-      // Card's checklist stays inspectable and restorable; closed Tasks are
-      // never hidden so history stays visible.
-      let openVisible = visible;
-      if (!cardId && !cardIdSet && !subjectFilter) {
-        const openWithCards = visible.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
-        if (openWithCards.length > 0) {
-          const archived = await listArchivedCardIds(client);
-          if (archived.size > 0) {
-            openVisible = visible.filter((task) => !(
-              task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')
-            ));
-          }
-        }
-      }
+      // Explicit Card and subject reads keep their archived checklists inspectable.
+      const openVisible = cardId || cardIdSet || subjectFilter ? visible : await hideArchivedCardTasks(client, visible);
 
       let matchingTasks: Task[];
       let prereqsAttached = false;
@@ -791,9 +789,14 @@ export async function handleTaskRoutes(
         ? (pageSlice as Awaited<ReturnType<typeof attachPrerequisites<Task>>>)
         : await attachPrerequisites(client, pageSlice);
 
-      const projected = await projectTasks(
-        directory, await attachLinkedCards(client, await attachSubjects(client, pageWithPrereqs)),
-      );
+      const [withSubjects, withLinkedCards] = await Promise.all([
+        attachSubjects(client, pageWithPrereqs),
+        attachLinkedCards(client, pageWithPrereqs),
+      ]);
+      const projected = await projectTasks(directory, withSubjects.map((task, index) => {
+        const { linkedCard } = withLinkedCards[index];
+        return linkedCard ? { ...task, linkedCard } : task;
+      }));
 
       // Frozen Template definitions, heavy audit collections, and full history
       // are detail-only provenance. Repeating them on every row in list
@@ -827,7 +830,8 @@ export async function handleTaskRoutes(
       // including for a disabled or missing teammate, so a deep link never
       // degrades into a different scope.
       if (ownerReference) responseBody.owner = await directory.project(ownerReference);
-      return { statusCode: 200, headers: JSON_HEADERS, body: JSON.stringify(responseBody) };
+      const body = timedSync('task-serialization', () => JSON.stringify(responseBody));
+      return { statusCode: 200, headers: JSON_HEADERS, body };
     }
 
     // Pick a query source, then intersect every supplied filter above.
@@ -836,7 +840,7 @@ export async function handleTaskRoutes(
     }
 
     if (date) {
-      return await ownerListResponse(() => listTasksByDate(client, date!));
+      return await ownerListResponse(() => listTasksByDate(client, date!, status));
     }
 
     if (startDate || endDate) {
@@ -1503,17 +1507,7 @@ export async function handleTaskRoutes(
       .filter((task) => !params.status || task.status === params.status)
       .filter((task) => !dueOnOrBefore || (task.date || '') <= dueOnOrBefore)
       .filter((task) => !ownerFilter || matchesOwnerFilter(task.assigneeId, ownerFilter, activeMemberIds));
-    // An archived Card hides its open Tasks from the pickup feed too.
-    const openWithCards = rows.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
-    let visibleRows = rows;
-    if (openWithCards.length > 0) {
-      const archived = await listArchivedCardIds(client);
-      if (archived.size > 0) {
-        visibleRows = rows.filter((task) => !(
-          task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')
-        ));
-      }
-    }
+    const visibleRows = await hideArchivedCardTasks(client, rows);
     const page = visibleRows.map((task) => taskListRow(task as unknown as Record<string, unknown>)).slice(0, limit);
     const nextSince = page.length ? String((page.at(-1) as { updatedAt?: string }).updatedAt || sinceIso) : sinceIso;
     const responseBody: Record<string, unknown> = {

@@ -9,7 +9,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_CARDS } from './tableNames';
 import type { Card } from '../types';
 import { readCollectionPage } from './collectionPage';
-import { scanAllSegments } from './readAllPages';
+import { readBatch } from './readBatch';
 
 type ActiveCardStage = 'preparation' | 'announced' | 'after-event';
 
@@ -604,16 +604,23 @@ interface CardPageInput {
   cursor?: unknown;
 }
 
-/** Ids of archived Cards, in a few reads however many Cards a Task list touches. */
-async function listArchivedCardIds(client: DynamoDBDocumentClient): Promise<Set<string>> {
-  const items = await scanAllSegments(client, {
-    TableName: TABLE_CARDS,
-    FilterExpression: 'begins_with(PK, :prefix) AND #status = :archived',
-    ProjectionExpression: 'id',
+/** Check only the Cards referenced by open Tasks. */
+async function listArchivedCardIds(client: DynamoDBDocumentClient, ids: string[]): Promise<Set<string>> {
+  const cards = await readBatch(client, TABLE_CARDS, [...new Set(ids)].map(cardKey), {
+    ProjectionExpression: 'id, #status',
     ExpressionAttributeNames: { '#status': 'status' },
-    ExpressionAttributeValues: { ':prefix': 'CARD#', ':archived': 'archived' },
   });
-  return new Set(items.map((item) => String(item.id)));
+  return new Set(cards.filter((card) => card.status === 'archived').map((card) => String(card.id)));
+}
+
+/** Read the canonical Cards needed to project linked Tasks. Missing Cards are omitted. */
+async function getCardsById(client: DynamoDBDocumentClient, ids: string[]): Promise<Card[]> {
+  if (ids.length === 1) {
+    const card = await getCard(client, ids[0]);
+    return card ? [card] : [];
+  }
+  const cards = await readBatch(client, TABLE_CARDS, [...new Set(ids)].map(cardKey));
+  return cards.map((card) => cleanItem(card)!);
 }
 
 /**
@@ -653,6 +660,7 @@ export {
   buildCard,
   getCard,
   getCardConsistent,
+  getCardsById,
   updateCard,
   updateCardAdditive,
   parkCard,

@@ -4,7 +4,7 @@ import type { ProjectedTask } from '../identity/projections';
 import type { Task, TaskStatus } from '../types';
 import { getCardConsistent } from './cards';
 import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from './tableNames';
-import { getTaskConsistent, listTasksByCardConsistent } from './tasks';
+import { batchGetTasksConsistent, getTaskConsistent, listTasksByCardConsistent } from './tasks';
 import { listNewsletterIssuesByCardId } from './newsletterIssues';
 import { assessSponsorReport, reportSlotForTask } from '../newsletter/reportReadiness';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
@@ -479,8 +479,11 @@ async function attachPrerequisites<T extends Task>(
 ): Promise<Array<T & Pick<ProjectedTask, 'prerequisites' | 'blocked'>>> {
   const known = new Map(tasks.map((task) => [task.id, task as Task | null]));
   const wanted = [...new Set(tasks.flatMap((task) => task.dependsOn || []))].filter((id) => !known.has(id));
-  const loaded = await Promise.all(wanted.map(async (id) => [id, await getTaskConsistent(client, id)] as const));
-  for (const [id, task] of loaded) known.set(id, task);
+  if (wanted.length === 1) {
+    known.set(wanted[0], await getTaskConsistent(client, wanted[0]));
+  } else {
+    for (const task of await batchGetTasksConsistent(client, wanted)) known.set(task.id, task);
+  }
 
   const dealPaymentRefs = new Map<string, TaskReference | null>();
   const wantedDealPayments: Array<{ key: string; dealId: string; sourceId: string }> = [];

@@ -1,5 +1,4 @@
 import {
-  BatchGetCommand,
   PutCommand,
   GetCommand,
   DeleteCommand,
@@ -11,6 +10,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { ScanCommandInput } from '@aws-sdk/lib-dynamodb';
 
 import { readAllPages, scanAllSegments } from './readAllPages';
+import { readBatch } from './readBatch';
 import { TABLE_CARDS, TABLE_TASKS } from './tableNames';
 import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { Task, TaskHistoryEvent, TaskStatus, TaskSubject } from '../types';
@@ -504,13 +504,13 @@ async function listTasksAboutSubjects(client: DynamoDBDocumentClient, subjects: 
 /**
  * List tasks for a specific date using GSI-Date.
  */
-function listTasksByDate(client: DynamoDBDocumentClient, date: string): Promise<Task[]> {
+function listTasksByDate(client: DynamoDBDocumentClient, date: string, status?: string): Promise<Task[]> {
   return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
     TableName: TABLE_TASKS,
     IndexName: 'GSI-Date',
-    KeyConditionExpression: '#d = :date',
-    ExpressionAttributeNames: { '#d': 'date' },
-    ExpressionAttributeValues: { ':date': date },
+    KeyConditionExpression: status ? '#d = :date AND #s = :status' : '#d = :date',
+    ExpressionAttributeNames: { '#d': 'date', ...(status ? { '#s': 'status' } : {}) },
+    ExpressionAttributeValues: { ':date': date, ...(status ? { ':status': status } : {}) },
     ExclusiveStartKey: exclusiveStartKey,
   }));
 }
@@ -544,9 +544,6 @@ function listTasksByCard(client: DynamoDBDocumentClient, cardId: string): Promis
   }));
 }
 
-const BATCH_GET_MAX_KEYS = 100;
-const BATCH_GET_MAX_ATTEMPTS = 8;
-
 /** Only the assignees of a Card's Tasks: a Card list never needs the rows' history and snapshots. */
 async function listTaskAssigneesByCard(
   client: DynamoDBDocumentClient,
@@ -565,23 +562,9 @@ async function listTaskAssigneesByCard(
 
 /** Strongly consistent BatchGet of Task rows by id; missing rows are left out. */
 async function batchGetTasksConsistent(client: DynamoDBDocumentClient, ids: string[]): Promise<Task[]> {
-  const tasks: Task[] = [];
-  for (let start = 0; start < ids.length; start += BATCH_GET_MAX_KEYS) {
-    let keys: Record<string, unknown>[] = ids.slice(start, start + BATCH_GET_MAX_KEYS)
-      .map((id) => ({ PK: `TASK#${id}`, SK: `TASK#${id}` }));
-    for (let attempt = 0; keys.length > 0; attempt += 1) {
-      if (attempt >= BATCH_GET_MAX_ATTEMPTS) throw new Error('Task BatchGet left keys unprocessed');
-      const result = await client.send(new BatchGetCommand({
-        RequestItems: { [TABLE_TASKS]: { Keys: keys, ConsistentRead: true } },
-      }));
-      for (const item of result.Responses?.[TABLE_TASKS] || []) {
-        tasks.push(cleanItem(item as Record<string, unknown>) as Task);
-      }
-      keys = (result.UnprocessedKeys?.[TABLE_TASKS]?.Keys || []) as Record<string, unknown>[];
-      if (keys.length > 0) await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
-    }
-  }
-  return tasks;
+  const keys = ids.map((id) => ({ PK: `TASK#${id}`, SK: `TASK#${id}` }));
+  const items = await readBatch(client, TABLE_TASKS, keys, { ConsistentRead: true });
+  return items.map((item) => cleanItem(item)!);
 }
 
 /** The Card's Task aggregate, read strongly consistent; null when the Card row is missing. */

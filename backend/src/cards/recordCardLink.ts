@@ -39,11 +39,24 @@ function projected(card: Card, templateIdByType: Map<string, string>): Card {
   return copy;
 }
 
+export function summarizeCardFields(card: Card, templateIdByType: Map<string, string>): CardSummary {
+  const view = projected(card, templateIdByType);
+  return {
+    id: card.id,
+    title: String(view.title || ''),
+    stage: card.stage,
+    status: card.status,
+    anchorDate: view.anchorDate || null,
+    taskCount: card.taskCount,
+    openTaskCount: card.openTaskCount,
+  };
+}
+
 export async function summarizeCard(
   client: DynamoDBDocumentClient,
   card: Card,
 ): Promise<CardSummary & { podcastDocUrl?: string }> {
-  const view = projected(card, await getTemplateIdByType(client));
+  const summary = summarizeCardFields(card, await getTemplateIdByType(client));
   const podcastLink = (card.cardLinks || []).find((l) => /\/podcast-docs\/[^/?#]+/.test(String(l.url || '')));
   let podcastDocUrl = podcastLink?.url ? String(podcastLink.url).trim() : undefined;
   if (!podcastDocUrl) {
@@ -53,13 +66,7 @@ export async function summarizeCard(
     if (podDoc) podcastDocUrl = `/podcast-docs/${encodeURIComponent(podDoc.id)}`;
   }
   return {
-    id: card.id,
-    title: String(view.title || ''),
-    stage: card.stage,
-    status: card.status,
-    anchorDate: view.anchorDate || null,
-    taskCount: card.taskCount,
-    openTaskCount: card.openTaskCount,
+    ...summary,
     ...(podcastDocUrl ? { podcastDocUrl } : {}),
   };
 }
