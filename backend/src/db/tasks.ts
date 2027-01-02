@@ -7,7 +7,7 @@ import {
   ScanCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import type { ScanCommandInput } from '@aws-sdk/lib-dynamodb';
+import type { QueryCommandInput, ScanCommandInput } from '@aws-sdk/lib-dynamodb';
 
 import { readAllPages, scanAllSegments } from './readAllPages';
 import { readBatch } from './readBatch';
@@ -416,6 +416,22 @@ async function writeTaskDelete(
   }
 }
 
+/**
+ * Task lists discard template snapshots. The local storage adapter can omit
+ * those snapshots after DynamoDB page accounting. Other stores return full rows.
+ */
+function taskQuery(input: QueryCommandInput, taskList: boolean): QueryCommand {
+  const command = new QueryCommand(input);
+  if (taskList && process.env.DYNAMODB_ENDPOINT) {
+    command.middlewareStack.add((next) => async (args) => {
+      const request = args.request as { headers?: Record<string, string> } | undefined;
+      if (request?.headers) request.headers['x-dataops-task-list'] = 'omit-template-snapshot';
+      return next(args);
+    }, { step: 'build', name: 'taskListProjectionHint', override: true });
+  }
+  return command;
+}
+
 async function readAllTaskPages(
   client: DynamoDBDocumentClient,
   command: (exclusiveStartKey: Record<string, unknown> | undefined) => QueryCommand | ScanCommand,
@@ -504,15 +520,20 @@ async function listTasksAboutSubjects(client: DynamoDBDocumentClient, subjects: 
 /**
  * List tasks for a specific date using GSI-Date.
  */
-function listTasksByDate(client: DynamoDBDocumentClient, date: string, status?: string): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
+function listTasksByDate(
+  client: DynamoDBDocumentClient,
+  date: string,
+  status?: string,
+  taskList = false,
+): Promise<Task[]> {
+  return readAllTaskPages(client, (exclusiveStartKey) => taskQuery({
     TableName: TABLE_TASKS,
     IndexName: 'GSI-Date',
     KeyConditionExpression: status ? '#d = :date AND #s = :status' : '#d = :date',
     ExpressionAttributeNames: { '#d': 'date', ...(status ? { '#s': 'status' } : {}) },
     ExpressionAttributeValues: { ':date': date, ...(status ? { ':status': status } : {}) },
     ExclusiveStartKey: exclusiveStartKey,
-  }));
+  }, taskList));
 }
 
 /** Every Task status; a Record so a new TaskStatus cannot be left out. */
@@ -524,9 +545,14 @@ const TASK_STATUSES = Object.keys(TASK_STATUS_KEYS) as TaskStatus[];
  * GSI-Status sorts by date within each status, so one ranged Query per status
  * reads only the Tasks in the range instead of scanning the whole table.
  */
-async function listTasksByDateRange(client: DynamoDBDocumentClient, startDate: string, endDate: string): Promise<Task[]> {
+async function listTasksByDateRange(
+  client: DynamoDBDocumentClient,
+  startDate: string,
+  endDate: string,
+  taskList = false,
+): Promise<Task[]> {
   const perStatus = await Promise.all(
-    TASK_STATUSES.map((status) => listTasksByStatus(client, status, { startDate, endDate })),
+    TASK_STATUSES.map((status) => listTasksByStatus(client, status, { startDate, endDate, taskList })),
   );
   return perStatus.flat();
 }
@@ -534,14 +560,18 @@ async function listTasksByDateRange(client: DynamoDBDocumentClient, startDate: s
 /**
  * List tasks for a specific card using GSI-Card.
  */
-function listTasksByCard(client: DynamoDBDocumentClient, cardId: string): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
+function listTasksByCard(
+  client: DynamoDBDocumentClient,
+  cardId: string,
+  taskList = false,
+): Promise<Task[]> {
+  return readAllTaskPages(client, (exclusiveStartKey) => taskQuery({
     TableName: TABLE_TASKS,
     IndexName: 'GSI-Card',
     KeyConditionExpression: 'cardId = :bid',
     ExpressionAttributeValues: { ':bid': cardId },
     ExclusiveStartKey: exclusiveStartKey,
-  }));
+  }, taskList));
 }
 
 /** Only the assignees of a Card's Tasks: a Card list never needs the rows' history and snapshots. */
@@ -746,10 +776,10 @@ function listTasksUpdatedSince(client: DynamoDBDocumentClient, sinceIso: string)
 function listTasksByStatus(
   client: DynamoDBDocumentClient,
   status: string,
-  options?: { startDate?: string; endDate?: string },
+  options?: { startDate?: string; endDate?: string; taskList?: boolean },
 ): Promise<Task[]> {
   const hasRange = Boolean(options?.startDate && options?.endDate);
-  return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
+  return readAllTaskPages(client, (exclusiveStartKey) => taskQuery({
     TableName: TABLE_TASKS,
     IndexName: 'GSI-Status',
     KeyConditionExpression: hasRange
@@ -764,7 +794,7 @@ function listTasksByStatus(
       ...(hasRange ? { ':start': options!.startDate, ':end': options!.endDate } : {}),
     },
     ExclusiveStartKey: exclusiveStartKey,
-  }));
+  }, options?.taskList ?? false));
 }
 
 /** Every Task write below drops this container's search cache once it settles. */

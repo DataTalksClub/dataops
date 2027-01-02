@@ -836,29 +836,29 @@ export async function handleTaskRoutes(
 
     // Pick a query source, then intersect every supplied filter above.
     if (status && (startDate || endDate)) {
-      return await ownerListResponse(() => listTasksByStatus(client, status, { startDate, endDate }));
+      return await ownerListResponse(() => listTasksByStatus(client, status, { startDate, endDate, taskList: true }));
     }
 
     if (date) {
-      return await ownerListResponse(() => listTasksByDate(client, date!, status));
+      return await ownerListResponse(() => listTasksByDate(client, date!, status, true));
     }
 
     if (startDate || endDate) {
-      return await ownerListResponse(() => listTasksByDateRange(client, startDate!, endDate!));
+      return await ownerListResponse(() => listTasksByDateRange(client, startDate!, endDate!, true));
     }
 
     if (cardId) {
-      return await ownerListResponse(() => listTasksByCard(client, cardId!));
+      return await ownerListResponse(() => listTasksByCard(client, cardId!, true));
     }
 
     if (cardIds) {
       return await ownerListResponse(async () => (
-        await Promise.all(cardIds.map((id) => listTasksByCard(client, id)))
+        await Promise.all(cardIds.map((id) => listTasksByCard(client, id, true)))
       ).flat());
     }
 
     if (status) {
-      return await ownerListResponse(() => listTasksByStatus(client, status!));
+      return await ownerListResponse(() => listTasksByStatus(client, status!, { taskList: true }));
     }
 
     if (subjectFilter && !ownerFilter) {
