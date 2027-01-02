@@ -106,11 +106,21 @@ async function changeMarks(
   if (!body) return json(400, { error: "Invalid JSON" });
   const period = String(body.period || "");
   if (!MONTH.test(period)) return json(400, { error: "period must be YYYY-MM" });
-  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))] : [];
-  if (!ids.length || ids.length > MAX_IDS) return json(400, { error: `ids must list 1 to ${MAX_IDS} rows` });
+  const requested = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))] : [];
+  if (!requested.length || requested.length > MAX_IDS) return json(400, { error: `ids must list 1 to ${MAX_IDS} rows` });
   const [state] = await loadMonthReviews(client, [period]);
   const rows = new Map(state.rows.map((row) => [row.id, row]));
+  // Resolve against the very same month snapshot used for refusal checks.
+  // Never pick a row by review status when more than one ID matches.
+  const ambiguous = new Set<string>();
+  const ids = [...new Set(requested.map((id) => {
+    if (rows.has(id) || !/^[0-9a-f]{8,63}$/.test(id)) return id;
+    const matches = [...rows.keys()].filter((key) => key.startsWith(id));
+    if (matches.length > 1) ambiguous.add(id);
+    return matches.length === 1 ? matches[0] : id;
+  }))];
   const refused = ids.flatMap((id) => {
+    if (ambiguous.has(id)) return [{ id, reason: "Ambiguous review row ID. Use the full ID." }];
     const refusal = reviewed ? markRefusal(id, rows.get(id), period) : undoRefusal(id, rows.get(id), period);
     return refusal ? [refusal] : [];
   });

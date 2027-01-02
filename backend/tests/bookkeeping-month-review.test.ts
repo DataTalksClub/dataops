@@ -204,6 +204,33 @@ describe("review actions and the export gate", () => {
   const mark = (period: string, ids: string[], user?: string) => call("POST", "/api/bookkeeping/review/mark", { period, ids }, undefined, user);
   const undo = (period: string, ids: string[]) => call("POST", "/api/bookkeeping/review/undo", { period, ids });
 
+  it("applies a short fee row ID from the selected review month and refuses ambiguous batches", async () => {
+    const period = "2044-12";
+    const prefix = "ab12cd34";
+    const id = prefix + "0".repeat(56);
+    const fee = { amount: "42.20", currency: "EUR", category: "Bank fees", transactionDate: "2044-12-12" };
+    await payment(id, period, { ...fee, paidDate: fee.transactionDate });
+    const list = await call("GET", "/api/bookkeeping/review", undefined, { period });
+    const row = list.body.rows.find((item: { id: string }) => item.id === id);
+    assert.deepEqual([row.date, row.review], [fee.transactionDate, "pending"]);
+    const applied = await mark(period, [row.id.slice(0, 8)]);
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.changed, 1);
+    assert.equal((await getBookkeepingItem(client, "bookkeeping", id))?.reviewedBy, "invented-admin");
+    assert.equal((await undo(period, [prefix])).body.changed, 1);
+    assert.equal((await mark("2045-01", [prefix])).status, 409);
+
+    const other = prefix + "1".repeat(56);
+    await payment(other, period, { transactionDate: "2044-12-31", paidDate: "2044-12-31" });
+    const rejected = await mark(period, [id, prefix]);
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.body.refused[0].reason, /Ambiguous/);
+    for (const key of [id, other]) assert.equal((await getBookkeepingItem(client, "bookkeeping", key))?.reviewedAt, undefined);
+    const boundary = await mark(period, [other.slice(0, 9), other]);
+    assert.equal(boundary.body.changed, 1);
+    assert.equal((await getBookkeepingItem(client, "bookkeeping", other))?.reviewedBy, "invented-admin");
+  });
+
   it("refuses every month output while a row is pending, and serves them once the last row is marked", async () => {
     const period = "2042-01";
     await payment("review-a", period);
