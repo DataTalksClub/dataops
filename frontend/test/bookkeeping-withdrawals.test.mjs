@@ -56,7 +56,8 @@ test("each withdrawal row shows the note, the account it left and where it went"
   assert.equal(destinationLabel("custom-bank"), "custom-bank");
 });
 
-test("the section is one plain table: date, note, from, to, amount and a total", () => {
+test("the section is one plain table: date, note, from, to, amount and a total", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-05-21T12:00:00Z") });
   const markup = ownerWithdrawalsMarkup(entries, "2026-05", { monthView, statementLinks: new Map(), e: escapeHtml });
   assert.match(markup, /<h2 id="bk-owner-withdrawals-heading">Owner withdrawals<\/h2>\s*<div/, "no explanatory sub-line under the heading");
   assert.deepEqual([...markup.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]).slice(0, 5), ["Date", "Note", "From", "To", "Amount"]);
