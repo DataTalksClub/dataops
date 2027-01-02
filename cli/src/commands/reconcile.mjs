@@ -14,13 +14,13 @@ export const summary = "Month-end reconciliation: bank statements, matching, pay
 export const help = `dataops reconcile - month-end reconciliation (the Finance views' command line)
 
 Usage
-  dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut] [--period YYYY-MM] [--preview|--replace] [--json]
-      Finom and Revolut statements need no flags: the bank comes from the
+  dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut|n26] [--period YYYY-MM] [--preview|--replace] [--json]
+      Finom, Revolut and German N26 PDFs need no flags: the bank comes from the
       file, and its rows are stored as one statement per month, then each
       month is reconciled. A file that is no known
       statement is refused. An overlapping statement returns a difference
       preview without changing active data. --replace explicitly confirms the
-      current preview; --preview/--dry-run only previews. Both banks preserve
+      current preview; --preview/--dry-run only previews. Imports preserve
       original PDF history and use the printed account, wallet and month.
       CSV exports (the Finom statement CSV) are accepted too; they carry no
       IBAN, so pass --account to import them — without it the source is kept
@@ -29,7 +29,7 @@ Usage
       Parse a bank-statement document DataOps already stores (bank detected
       from its content) into per-month statements. The same preview and explicit
       replacement rules apply; --period selects the month to import.
-  dataops reconcile parse <document-id> --account revolut|finom|mercury|merchant [--json]
+  dataops reconcile parse <document-id> --account revolut|finom|n26|mercury|merchant [--json]
       The same parse without storing anything: prints the row count, incoming
       total, per-wallet closing balances and warnings for a stored
       bank-statement document.
@@ -122,7 +122,7 @@ Usage
 `;
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const ACCOUNTS = ["revolut", "finom", "mercury", "merchant"];
+const ACCOUNTS = ["revolut", "finom", "n26", "mercury", "merchant"];
 
 function periodOr(args) {
   const period = optionalString(args, "period");
@@ -155,7 +155,7 @@ function printStatementImport(result, io) {
 }
 
 export async function upload(args, io) {
-  if (!args.file) throw new UsageError("dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut] [--period YYYY-MM] [--preview|--replace] [--json]");
+  if (!args.file) throw new UsageError("dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut|n26] [--period YYYY-MM] [--preview|--replace] [--json]");
   if (args.account && !ACCOUNTS.includes(String(args.account))) throw new UsageError(`--account must be one of ${ACCOUNTS.join(", ")}`);
   if (args.period) periodOr(args);
   const contentType = contentTypeFor(args.file);
@@ -177,7 +177,7 @@ export async function importDocument(args, io) {
 }
 
 export async function parse(args, io) {
-  const usage = "dataops reconcile parse <document-id> --account revolut|finom|mercury|merchant [--json]";
+  const usage = "dataops reconcile parse <document-id> --account revolut|finom|n26|mercury|merchant [--json]";
   const documentId = positional(args, 0, usage);
   const account = String(args.account || "");
   if (!ACCOUNTS.includes(account)) throw new UsageError(`--account must be one of ${ACCOUNTS.join(", ")}`);

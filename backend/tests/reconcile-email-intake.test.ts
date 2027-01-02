@@ -9,7 +9,7 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { createUserWithId } from '../src/db/users';
 import { resetEmailDocumentIntakeStateForTests, setEmailDocumentIntakeClientsForTests } from '../src/routes/emailDocuments';
-import { setStatementIntakeStorageForTests } from '../src/reconcile/statementIntake';
+import { setStatementIntakeStorageForTests, setStatementPdfTextForTests } from '../src/reconcile/statementIntake';
 
 const SECRET = 'reconcile-email-intake-secret';
 const OPERATOR = 'reconcile-email-operator';
@@ -74,6 +74,27 @@ describe('bank statements sent to the invoice intake address', () => {
     await stopLocal();
     for (const key of Object.keys(process.env)) if (key.startsWith('EMAIL_DOCUMENT')) delete process.env[key];
     delete process.env.IS_LOCAL;
+  });
+
+  it('keeps N26 PDFs for explicit import outside automatic business reconciliation', async () => {
+    files['personal.pdf'] = { bytes: Buffer.from('%PDF-1.4 synthetic'), type: 'application/pdf' };
+    setStatementPdfTextForTests(async () => fixture('n26-synthetic.txt').toString('utf8'));
+    try {
+      const sent = await handler({
+        httpMethod: 'POST', path: '/api/v1/intake/email-documents', headers: { 'x-dataops-intake-secret': SECRET },
+        body: JSON.stringify({
+          version: '2026-07-01', messageId: 'private-statement', recipientRoute: 'invoice', from: 'owner@example.test',
+          subject: 'Statement', receivedAt: '2027-01-01T08:00:00Z', documents: [attachment('personal.pdf')],
+        }),
+      }, {});
+      assert.equal(sent.statusCode, 202, sent.body);
+      const body = JSON.parse(sent.body);
+      assert.deepEqual(body.statements, []);
+      assert.deepEqual(body.invoices, []);
+      assert.match(body.statementIssues[0], /No active statement changed/);
+    } finally {
+      setStatementPdfTextForTests();
+    }
   });
 
   it('recognizes tabular bank sources, retains unidentified accounts for review and reports unknown CSV', async () => {

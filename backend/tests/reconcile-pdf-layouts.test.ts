@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ParseError } from '../src/reconcile/parsers';
-import { detectPdfStatementAccount, parseFinomPdfText, parseRevolutPdfText } from '../src/reconcile/pdfLayouts';
+import { detectPdfStatementAccount, parseFixedPdfText, parseFinomPdfText, parseRevolutPdfText } from '../src/reconcile/pdfLayouts';
 
 // Synthetic statements laid out the way pdfText renders the real ones:
 // cells separated by three spaces, one text line per PDF line, page chrome
@@ -339,5 +339,41 @@ Transaction types`;
   it('throws when the printed money in / out totals disagree with the rows', () => {
     const broken = REVOLUT_TWO_WALLETS.replace('Money in   €12 000.00', 'Money in   €12 000.01');
     assert.throws(() => parseRevolutPdfText(broken), /does not reconcile/);
+  });
+});
+
+describe('German N26 Kontoauszug', () => {
+  const text = readFileSync(new URL('./fixtures/reconcile/n26-synthetic.txt', import.meta.url), 'utf8');
+  const header = 'Beschreibung   Verbuchungsdatum   Betrag';
+  const parse = (input: string) => parseFixedPdfText('n26', input);
+
+  it('uses the booking column, excludes counterparty IBANs and checks both balances', () => {
+    assert.equal(detectPdfStatementAccount(text), 'n26');
+    const result = parse(text);
+    assert.deepEqual(result.period, { from: '2026-12-01', to: '2026-12-31' });
+    assert.equal(result.issueDate, '2027-01-01');
+    assert.match(result.bankAccounts!['main|EUR'], /^[0-9a-f]{24}$/);
+    assert.deepEqual(result.rows, [
+      { date: '2026-12-01', amount: '-10.25', currency: 'EUR', counterparty: 'Example Store', reference: 'Lastschriften Invoice 123' },
+      { date: '2026-12-31', amount: '1000.00', currency: 'EUR', counterparty: 'Example refund', reference: 'Mastercard • Example' },
+    ]);
+    assert.deepEqual(result.openingBalances, [{ amount: '20.25', currency: 'EUR', asOf: '2026-12-01' }]);
+    assert.deepEqual(result.balances, [{ amount: '1010.00', currency: 'EUR', asOf: '2026-12-31' }]);
+  });
+
+  it('requires the issuer, title and exact columns and rejects ambiguous issuers', () => {
+    for (const marker of ['NTSBDEB1XXX', 'Kontoauszug Nr.', header]) {
+      assert.equal(detectPdfStatementAccount(text.replaceAll(marker, 'Other')), null);
+    }
+    assert.equal(detectPdfStatementAccount(text + '\n' + FINOM_SOLARIS), null);
+  });
+
+  it('refuses missing pages, account changes, broken bookings and incorrect printed totals', () => {
+    for (const [from, to] of [
+      ['2 / 4', '3 / 4'], ['DE0000', 'DE9900'], ['01.12.2026   -', '30.11.2026   -'],
+      ['-10,25€', '10,25€'], ['Wertstellung 30.11.2026', ''], ['+1.010,00€', '+1.010,01€'],
+      ['Ausgehende Transaktionen   -10,25€', 'Ausgehende Transaktionen   -10,26€'],
+      ['Einkommende Transaktionen   +1.000,00€', 'Einkommende Transaktionen   +999,99€'],
+    ]) assert.throws(() => parse(text.replace(from, to)), ParseError, from);
   });
 });
