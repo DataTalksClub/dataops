@@ -261,6 +261,12 @@ function openEditor(mode, name = '') {
   section.querySelector(mode === 'create' ? '#sv-new-name' : '.sv-field-row input[data-role="value"]')?.focus({ preventScroll: true });
 }
 
+function openLinkedEditor() {
+  if (isDetail && canUsePasskey() && state.secrets.some((secret) => secret.name === linkedName)) {
+    openEditor('update', linkedName);
+  }
+}
+
 /** Drop the form and everything typed into it. */
 function closeEditor() {
   const section = $('sv-editor');
@@ -487,7 +493,9 @@ function renderList() {
     list.append(el('li', { class: 'sv-row', 'data-secret': name }, [
       el('div', { class: 'sv-row__line' }, [
         el('div', { class: 'sv-row__text' }, [
-          el('span', { class: 'sv-row__name', text: name }),
+          isDetail
+            ? el('span', { class: 'sv-row__name', text: name })
+            : el('a', { class: 'sv-row__name', href: `/secrets/${encodeURIComponent(name)}`, text: name }),
           fields.length ? el('span', { class: 'sv-row__fields', text: fields.join(' · ') }) : null,
         ]),
         el('div', { class: 'sv-row__actions' }, [updateButton, revealButton]),
@@ -621,8 +629,9 @@ function enrollForm({ title, text }) {
     try {
       await enroll(code.value, label.value);
       code.value = '';
-      setStatus('Passkey added. You can reveal and save secrets now.', 'success');
       await refresh();
+      openLinkedEditor();
+      setStatus('Passkey added. You can reveal and save secrets now.', 'success');
     } catch (error) {
       const message = error instanceof RequestError ? error.message
         : cancelledByBrowser(error) ? 'The passkey prompt closed before it finished. Your setup code still works: tap Set up passkey again.'
@@ -712,8 +721,10 @@ async function start() {
   // outlive the page.
   document.addEventListener('visibilitychange', () => { if (document.hidden) hideOpen(); });
   window.addEventListener('pagehide', () => { hideOpen(); closeEditor(); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) openLinkedEditor(); });
   try {
     await refresh();
+    openLinkedEditor();
   } catch (error) {
     $('sv-identity').textContent = '';
     setStatus(error instanceof RequestError ? error.message : 'Could not load your secrets. Reload to try again.', 'danger');

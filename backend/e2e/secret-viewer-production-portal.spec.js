@@ -100,6 +100,14 @@ test.describe('secret viewer on a phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await shot(page, '01-list-before-passkey');
 
+    const secretLink = page.getByRole('link', { name: SECRET, exact: true });
+    await expect(secretLink).toHaveAttribute('href', `/secrets/${SECRET}`);
+    await secretLink.click();
+    await expect(page).toHaveURL(`${origin}/secrets/${SECRET}`);
+    await expect(page.getByRole('heading', { name: 'Set up your passkey' })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Update ${SECRET}`, exact: true })).toBeDisabled();
+    await expect(page.locator('#sv-editor')).toBeHidden();
+
     // SSO-only: the signed-in session with no passkey assertion.
     const ssoOnly = await context.request.post('/api/secret-viewer/reveal', { data: { name: SECRET }, headers: { origin } });
     expect(ssoOnly.status()).toBe(401);
@@ -116,15 +124,20 @@ test.describe('secret viewer on a phone', () => {
     await page.getByRole('button', { name: 'Set up passkey' }).click();
     await expect(page.getByText('Passkey added. You can reveal and save secrets now.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your passkeys' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: `Update ${SECRET}` })).toBeVisible();
 
     const missingPage = await page.goto('/secrets/this-secret-does-not-exist.invalid');
     expect(missingPage.headers()['content-type']).toContain('text/html');
     await expect(page.getByText('Secret not found.')).toBeVisible();
     await expect(page.locator('[data-secret]')).toHaveCount(0);
+    await expect(page.locator('#sv-editor')).toBeHidden();
     await expect(page.getByRole('link', { name: 'All secrets' })).toHaveAttribute('href', '/secrets');
     await shot(page, '01a-missing-secret');
 
     await page.goto('/secrets/test%2Eviewer-demo/');
+    await expect(page.getByRole('heading', { name: `Update ${SECRET}` })).toBeVisible();
+    await expect(page.getByLabel('Field', { exact: true })).toHaveValue('value');
+    await expect(page.getByLabel('Value', { exact: true })).toBeEmpty();
     await expect(page.locator('[data-secret]')).toHaveCount(1);
     await expect(page.getByRole('button', { name: `Reveal ${SECRET}`, exact: true })).toBeVisible();
     await expect(page.getByRole('searchbox')).toBeHidden();
@@ -224,7 +237,8 @@ test.describe('secret viewer on a phone', () => {
     expect((await cliRead.json()).secret.fields).toEqual({ api_key: WEB_PLACEHOLDER });
 
     // Update a field on it; the other fields would stay.
-    await page.getByRole('button', { name: `Update ${WEB_SECRET}` }).click();
+    await page.getByRole('link', { name: WEB_SECRET, exact: true }).click();
+    await expect(page).toHaveURL(`${origin}/secrets/${WEB_SECRET}`);
     await expect(page.getByRole('heading', { name: `Update ${WEB_SECRET}` })).toBeVisible();
     await expect(page.getByLabel('Field', { exact: true })).toHaveValue('api_key');
     await page.getByLabel('Value', { exact: true }).fill(WEB_UPDATED);
@@ -235,6 +249,7 @@ test.describe('secret viewer on a phone', () => {
     expect((await (await context.request.get(`/api/secrets/${WEB_SECRET}`)).json()).secret.fields).toEqual({ api_key: WEB_UPDATED });
 
     // Desktop width for the design review.
+    await page.getByRole('link', { name: 'All secrets' }).click();
     await page.setViewportSize(DESKTOP);
     await shot(page, 'desktop-01-list-after-save');
     await page.getByRole('button', { name: 'Add secret' }).click();
@@ -253,5 +268,13 @@ test.describe('secret viewer on a phone', () => {
     const response = await api.get('/api/secret-viewer', { headers: { authorization: 'Bearer not-a-real-token' } });
     expect(response.status()).toBe(401);
     await api.dispose();
+  });
+
+  test('redirects signed-out deep links to login with the full return path', async ({ request }) => {
+    for (const path of ['/secrets', `/secrets/${SECRET}`, '/secrets/test.missing']) {
+      const response = await request.get(`${origin}${path}`, { maxRedirects: 0 });
+      expect(response.status()).toBe(302);
+      expect(response.headers().location).toBe(`/login?return_to=${encodeURIComponent(path)}`);
+    }
   });
 });
