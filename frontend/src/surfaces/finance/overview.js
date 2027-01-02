@@ -399,7 +399,7 @@ const errorMarkup = (title, message, retry) => html`<div class="dk-callout dk-ca
     </div>`;
 
 export function createFinanceOverviewSurface(context) {
-  const { documentList, escapeHtml, request, setRouteTitle, todayIsoDate, workApiUrl } = context;
+  const { documentList, escapeHtml, navigateCanonicalWorkspace, request, setRouteTitle, todayIsoDate, workApiUrl } = context;
   const locationRef = context.locationRef || globalThis.location;
   const historyRef = context.historyRef || globalThis.history;
   let generation = 0;
@@ -414,14 +414,14 @@ export function createFinanceOverviewSurface(context) {
     setRouteTitle("Finance");
     surface.innerHTML = html`<header class="dk-page-header">
         <div class="dk-page-header__main"><h1 class="dk-page-header__title">Finance</h1>
-          <p class="dk-page-header__subtitle fin-period-label" data-fin-label></p></div>
+          <p class="dk-page-header__subtitle fin-period-label" data-fin-label role="status"></p></div>
         <div class="dk-page-header__actions" data-fin-controls>${periodControlsMarkup(period, today, escapeHtml)}</div>
       </header>
-      <div class="fin-body" data-fin-body aria-live="polite"><div class="fin-row fin-row--loading" data-fin-loading>
-        <span class="fin-sr">Loading</span>${skeleton()}${skeleton()}${skeleton()}</div></div>
+      <div class="fin-body" data-fin-body></div>
       <div class="fin-tooltip" data-fin-tooltip role="status" hidden></div>`;
 
     const body = surface.querySelector("[data-fin-body]");
+    const label = surface.querySelector("[data-fin-label]");
     const tooltip = surface.querySelector("[data-fin-tooltip]");
     const currentYear = today.slice(0, 4);
 
@@ -433,6 +433,7 @@ export function createFinanceOverviewSurface(context) {
     let estimateClosed = false;
     let estimatePending = true;
     let shown = null;
+    const isCurrent = (mine) => mine === generation && surface.isConnected;
 
     function syncUpcoming() {
       const box = surface.querySelector("[data-fin-upcoming]");
@@ -448,10 +449,13 @@ export function createFinanceOverviewSurface(context) {
 
     function loadUpcoming() {
       upcomingError = "";
+      upcomingHtml = "";
+      const box = surface.querySelector("[data-fin-upcoming]");
+      if (box) box.innerHTML = skeleton();
       request(workApiUrl("/api/finance/upcoming?days=60"))
         .then((u) => { upcomingHtml = upcomingMarkup(u, escapeHtml); })
         .catch((error) => { upcomingError = escapeHtml(error?.message || "request failed"); })
-        .finally(syncUpcoming);
+        .finally(() => { if (surface.isConnected) syncUpcoming(); });
     }
     loadUpcoming();
 
@@ -468,17 +472,25 @@ export function createFinanceOverviewSurface(context) {
         plot.innerHTML = cashChartMarkup(slots, escapeHtml, { width });
       }
     }
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(drawCharts) : null;
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+      if (surface.isConnected) drawCharts();
+      else observer.disconnect();
+    }) : null;
     observer?.observe(body);
 
     async function load() {
       const mine = ++generation;
-      const query = new URLSearchParams(Object.entries(period).filter(([key]) => key === "year"));
+      const query = new URLSearchParams(period);
+      shown = null;
+      tooltip.hidden = true;
+      label.textContent = `Loading ${period.year}…`;
       body.setAttribute("aria-busy", "true");
+      body.innerHTML = html`<div class="fin-row fin-row--loading" data-fin-loading aria-hidden="true">
+        ${skeleton()}${skeleton()}${skeleton()}</div>`;
       try {
         const summary = await request(workApiUrl(`/api/finance/summary?${query}`));
-        if (mine !== generation) return;
-        surface.querySelector("[data-fin-label]").textContent = statusLine(summary, today);
+        if (!isCurrent(mine)) return;
+        label.textContent = statusLine(summary, today);
         shown = isEmptyYear(summary) ? null : summary;
         body.innerHTML = overviewMarkup(summary, escapeHtml, today);
         drawCharts();
@@ -488,11 +500,12 @@ export function createFinanceOverviewSurface(context) {
         if (estimateClosed) syncUpcoming();
         else loadTaxEstimate();
       } catch (error) {
-        if (mine !== generation) return;
+        if (!isCurrent(mine)) return;
         shown = null;
+        label.textContent = period.year;
         body.innerHTML = errorMarkup("Could not load the finance summary", escapeHtml(error?.message || "request failed"), "data-fin-retry");
       } finally {
-        if (mine === generation) body.removeAttribute("aria-busy");
+        if (isCurrent(mine)) body.removeAttribute("aria-busy");
       }
     }
 
@@ -505,13 +518,13 @@ export function createFinanceOverviewSurface(context) {
       box.innerHTML = skeleton() + skeleton();
       try {
         const estimate = await request(workApiUrl(`/api/finance/tax-estimate?year=${encodeURIComponent(period.year)}`));
-        if (mine !== generation) return;
+        if (!isCurrent(mine)) return;
         estimateClosed = Boolean(estimate.assessment?.closed);
         estimatePending = false;
         box.innerHTML = taxEstimateMarkup(estimate, escapeHtml);
         syncUpcoming();
       } catch (error) {
-        if (mine !== generation) return;
+        if (!isCurrent(mine)) return;
         estimateClosed = false;
         estimatePending = false;
         box.innerHTML = errorMarkup("Could not calculate the tax estimate", escapeHtml(error?.message || "request failed"), "data-fin-tax-estimate");
@@ -521,9 +534,11 @@ export function createFinanceOverviewSurface(context) {
 
     function choose(next) {
       period = next;
-      const params = new URLSearchParams(Object.entries(next).filter(([key]) => key === "year"));
-      historyRef?.pushState?.({}, "", `${locationRef?.pathname || "/finance"}?${params}`);
-      surface.querySelector("[data-fin-controls]").innerHTML = periodControlsMarkup(period, today, escapeHtml);
+      if (navigateCanonicalWorkspace) navigateCanonicalWorkspace("/finance", next, { render: false });
+      else historyRef?.pushState?.({}, "", `/finance?${new URLSearchParams(next)}`);
+      for (const button of surface.querySelectorAll("[data-fin-year]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.finYear === next.year));
+      }
       load();
     }
 
