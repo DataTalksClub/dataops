@@ -54,6 +54,7 @@ export function bookkeepingSurfaceMarkup() {
     </header>
     <p data-bookkeeping-status class="dk-toast bk-status" role="status"></p>
     <div class="bk-main dk-fill" data-bk-main>
+      <div data-bk-invoice-load></div>
       <div class="bookkeeping-ledger" aria-live="polite">Loading transactions…</div>
     </div>
     <section id="bookkeeping-evidence" class="bookkeeping-section bookkeeping-evidence bk-secondary" data-secondary="files" aria-labelledby="bookkeeping-evidence-heading" hidden>

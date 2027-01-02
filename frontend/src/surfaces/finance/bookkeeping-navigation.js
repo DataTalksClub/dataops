@@ -9,6 +9,7 @@ import { notReadyMessage } from "./bookkeeping-review.js";
 
 export function mountBookkeepingNavigation({
   surface, status, setLens, lensEntries, todayIsoDate, prepareExemptions = async () => {},
+  ensureExportData = () => true,
   getEntries, getLens, loadAccountantReport,
   // The selected month's review state, the way to read it again, and the
   // refusal an export answers with while a row is pending or unclassified.
@@ -57,6 +58,7 @@ export function mountBookkeepingNavigation({
     return selected;
   }
   const exportReport = async () => {
+    if (!ensureExportData()) return;
     const period = reportMonth();
     if (!period) return;
     await prepareExemptions();
@@ -70,6 +72,7 @@ export function mountBookkeepingNavigation({
   // is that month's output and follows the same rule as the accountant CSV;
   // a year or all records is the working ledger and is not held back.
   const exportFull = () => {
+    if (!ensureExportData()) return;
     const state = getReviewState();
     if (state && !state.ready) return void refuseExport(notReadyMessage(state));
     const period = lens === "all" ? "all-records" : lens;
@@ -80,6 +83,7 @@ export function mountBookkeepingNavigation({
     status.textContent = `Exported full CSV (${filename}) with ${shown.length} transactions.`;
   };
   const copyReport = async () => {
+    if (!ensureExportData()) return;
     const reportPeriod = reportMonth();
     if (!reportPeriod) return;
     await prepareExemptions();

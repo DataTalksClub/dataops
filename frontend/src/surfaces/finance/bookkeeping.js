@@ -88,10 +88,13 @@ export function createBookkeepingSurface(context) {
     // The lens is a month ("YYYY-MM"), a year, or "all". Without one in the
     // URL it opens on the latest month that has transactions.
     let lens = initialRoute.lens;
+    let followDefaultLens = !lens;
     // Secondary views (files, package/VAT, invoices, tuition) ride ?view= on
     // the ledger path; inventory is a separate surface at /inventory.
     let view = initialRoute.view;
     let defaultLens = "", invoiceList = null;
+    let invoiceLoad = 0;
+    let invoicesPending = true;
     const reconciliationCache = new Map();
     let reconciliationGeneration = 0;
     // Nothing paints over the loading state until the ledger's own reads are
@@ -107,7 +110,7 @@ export function createBookkeepingSurface(context) {
       entryDialog = surface.querySelector(".bookkeeping-entry-dialog"),
       form = entryDialog.querySelector("form"),
       status = surface.querySelector("[data-bookkeeping-status]");
-    if (memory.has(workApiUrl("/api/bookkeeping/transactions"))) ledger.textContent = "";
+    const invoiceFeedback = surface.querySelector("[data-bk-invoice-load]");
     const api = (path, options = {}) =>
       request(workApiUrl(`/api/bookkeeping${path}`), {
         headers: {
@@ -158,9 +161,10 @@ export function createBookkeepingSurface(context) {
     const router = createBookkeepingRouter({
       locationRef,
       historyRef,
-      getRoute: () => ({ lens, defaultLens, view }),
+      getRoute: () => ({ lens, defaultLens: invoicesPending && !followDefaultLens ? "" : defaultLens, view }),
       setRoute: (route) => {
         const previousLens = lens;
+        followDefaultLens = !route.lens;
         lens = route.lens || defaultLens || lens;
         view = route.view;
         if (lens !== previousLens) {
@@ -221,6 +225,7 @@ export function createBookkeepingSurface(context) {
       renderLedger();
     }
     function setLens(month) {
+      followDefaultLens = false;
       lens = month;
       bankOnlyEntries = [];
       delete ledger.dataset.reviewFocus;
@@ -251,8 +256,8 @@ export function createBookkeepingSurface(context) {
       if (view === "invoices" && !invoiceList) {
         invoiceList = mountInvoiceList(surface.querySelector("[data-invoice-review]"), context, {
           onInvoicesChanged: (items) => {
-            applyInvoiceItems(items);
-            renderLedger();
+            invoiceLoad += 1;
+            finishInvoices(items);
           },
         }).catch((error) => {
           status.textContent = `Could not load forwarded invoices: ${error.message}`;
@@ -270,7 +275,7 @@ export function createBookkeepingSurface(context) {
       context.navigateCanonicalWorkspace?.(href, {});
     }
     function renderLedger() {
-      if (!ledgerLoaded) return;
+      if (!ledgerLoaded || !surface.isConnected) return;
       // The Type and Category values the rows' inline selects offer.
       vocab = Object.fromEntries(CLASSIFICATION_FIELDS.map(({ field }) =>
         [field, vocabulary([...entries, ...bankOnlyEntries], field)]));
@@ -507,9 +512,69 @@ export function createBookkeepingSurface(context) {
       invoiceDrafts = (Array.isArray(items) ? items : []).filter((item) => item.status === "pending");
       surface.querySelector("[data-invoices-meta]").textContent = invoiceDrafts.length ? `${invoiceDrafts.length} to review` : "";
     }
+    function updateDefaultLens() {
+      const previous = lens;
+      defaultLens = latestActivityMonth(
+        [...entries, ...activePendingDraftEntries()],
+        String(todayIsoDate?.() || new Date().toISOString()).slice(0, 7),
+      );
+      if (followDefaultLens) lens = defaultLens;
+      return lens !== previous;
+    }
+
+    function finishInvoices(items) {
+      if (!surface.isConnected) return;
+      invoicesPending = false;
+      invoiceFeedback.replaceChildren();
+      applyInvoiceItems(items);
+      if (!ledgerLoaded) return;
+      if (updateDefaultLens()) {
+        bankOnlyEntries = [];
+        statementLinks = new Map();
+        void loadLensReads();
+      }
+      renderAll();
+      if (openInvoices.periods().length) void review.refresh();
+      void openInvoices.refresh();
+    }
+
+    function loadFailure(host, message, retry, retryLabel) {
+      const notice = document.createElement("div");
+      notice.className = "dk-callout dk-callout--danger";
+      notice.setAttribute("role", "alert");
+      const body = document.createElement("div");
+      body.className = "dk-callout__body";
+      body.textContent = message;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dk-button dk-button--secondary dk-button--sm";
+      button.textContent = retryLabel;
+      button.addEventListener("click", retry);
+      notice.append(body, button);
+      host.replaceChildren(notice);
+    }
+
+    async function loadInvoices() {
+      const mine = ++invoiceLoad;
+      invoicesPending = true;
+      invoiceFeedback.innerHTML = html`<p class="fin-muted" role="status">Loading forwarded invoices…</p>`;
+      try {
+        const result = await api("/invoices");
+        if (mine === invoiceLoad) finishInvoices(result.items);
+      } catch {
+        if (mine !== invoiceLoad || !surface.isConnected) return;
+        loadFailure(invoiceFeedback, "Could not load forwarded invoices.", loadInvoices, "Retry invoices");
+      }
+    }
+
+    function ensureExportData() {
+      if (ledgerLoaded && !invoicesPending) return true;
+      status.textContent = "Transactions and forwarded invoices must be available before preparing a report.";
+      return false;
+    }
 
     const navigation = mountBookkeepingNavigation({
-      surface, status, setLens, lensEntries, todayIsoDate,
+      surface, status, setLens, lensEntries, todayIsoDate, ensureExportData,
       prepareExemptions: () => financeSummary.ensure(),
       loadAccountantReport: (reportPeriod, format) => api(`/reports/accountant?period=${encodeURIComponent(reportPeriod)}&format=${encodeURIComponent(format)}`),
       getEntries: () => entries, getLens: () => lens,
@@ -747,6 +812,7 @@ export function createBookkeepingSurface(context) {
       );
     surface.querySelector("[data-report]").addEventListener("click", () =>
       safeAction(async () => {
+        if (!ensureExportData()) return;
         const month = surface.querySelector("[data-report-month]").value;
         if (!month) {
           status.textContent = "Pick the month with the navigator above.";
@@ -793,53 +859,53 @@ export function createBookkeepingSurface(context) {
       .querySelector("[data-vat-year]")
       .addEventListener("change", renderVat);
     setupAccountsReady = true;
-    if (view === "tuition") renderView();
-    try {
-      // One wave: the ledger, its evidence and, when the address names the
-      // period, what that period shows. Only a period that has to be worked
-      // out from the transactions (no month in the address) waits for them.
-      const ledgerReads = Promise.allSettled([api("/transactions"), api("/invoices")]);
-      const evidenceReads = readEvidence();
-      evidenceReads.catch(() => {});
-      const addressedLens = /^\d{4}(-\d{2})?$/.test(lens) ? lens : "";
-      const addressedLensReads = addressedLens ? loadLensReads() : null;
-      const [transactions, invoices] = await ledgerReads;
-      if (transactions.status === "rejected") { markEntriesLoaded(); throw transactions.reason; }
-      entries = transactions.value.items || [];
-      if (invoices.status === "fulfilled") applyInvoiceItems(invoices.value.items || []);
-      else status.textContent = "Could not load forwarded invoices. Reopen Bookkeeping to retry.";
-      defaultLens = latestActivityMonth(
-        [...entries, ...activePendingDraftEntries()],
-        String(todayIsoDate?.() || new Date().toISOString()).slice(0, 7),
-      );
-      if (!lens) lens = defaultLens;
-      const vatYears = surface.querySelector("[data-vat-year]");
-      const years = yearsOf(entries, lens);
-      vatYears.insertAdjacentHTML(
-        "beforeend",
-        years.map((y) => html`<option>${y}</option>`).join(""),
-      );
-      vatYears.value = years[0] || "";
-      markEntriesLoaded();
-      // The table is drawn as soon as the ledger is in, together with what
-      // memory already holds; every other read fills its own place as it answers.
-      const evidence = await memory.known(evidenceReads, lens === addressedLens ? addressedLensReads : loadLensReads());
-      ledgerLoaded = true;
-      if (evidence) applyEvidence(evidence);
-      else evidenceReads.then((late) => { applyEvidence(late); renderLedger(); }, failEvidence);
-      renderAll();
-      memory.onRefreshed(() => surface.isConnected !== false && safeAction(refreshFromServer, "Could not refresh bookkeeping"));
-      // The invoices decide which earlier months the month carries, so those are read once they are in.
-      if (lens === addressedLens && openInvoices.periods().length) void review.refresh();
-      void openInvoices.refresh();
-      ledgerScroll.restore();
-      const notice = takeRecordNotice();
-      if (notice) status.textContent = notice;
-      if (view === "package") await renderVat();
-    } catch (error) {
-      ledger.textContent = `Could not load bookkeeping: ${error.message}`;
-      failEvidence();
+    async function loadTransactions({ retry = false } = {}) {
+      ledger.textContent = "Loading transactions…";
+      ledger.setAttribute("aria-busy", "true");
+      try {
+        const transactions = await api("/transactions");
+        if (!surface.isConnected) return;
+        entries = transactions.items || [];
+        const lensChanged = updateDefaultLens();
+        const vatYears = surface.querySelector("[data-vat-year]");
+        const years = yearsOf(entries, lens);
+        vatYears.innerHTML = years.map((y) => html`<option>${y}</option>`).join("");
+        vatYears.value = years[0] || "";
+        markEntriesLoaded();
+        ledgerLoaded = true;
+        const lensReads = lensChanged || retry ? loadLensReads() : addressedLensReads;
+        // Give cached sources one turn to join the first paint.
+        await memory.known(Promise.resolve(), lensReads, invoiceReads, evidenceReads);
+        if (!surface.isConnected) return;
+        renderAll();
+        if (!invoicesPending && openInvoices.periods().length) void review.refresh();
+        void openInvoices.refresh();
+        ledgerScroll.restore();
+        const notice = takeRecordNotice();
+        if (notice) status.textContent = notice;
+        if (view === "package") void renderVat();
+      } catch (error) {
+        if (!surface.isConnected) return;
+        markEntriesLoaded();
+        loadFailure(ledger, `Could not load bookkeeping: ${error.message}`, () => loadTransactions({ retry: true }), "Retry transactions");
+      } finally {
+        ledger.removeAttribute("aria-busy");
+      }
     }
+    const invoiceReads = loadInvoices();
+    const evidenceReads = readEvidence().then((evidence) => {
+      if (!surface.isConnected) return;
+      applyEvidence(evidence);
+      renderLedger();
+      // The files view groups linked evidence by transaction month once it is available.
+      void transactions.then(() => { if (surface.isConnected) renderDocuments(); });
+    }, () => { if (surface.isConnected) failEvidence(); });
+    // Addressed lenses can read their own summary and statement data immediately.
+    const addressedLensReads = /^\d{4}(-\d{2})?$/.test(lens) ? loadLensReads() : null;
+    const transactions = loadTransactions();
+    renderView();
+    memory.onRefreshed(() => surface.isConnected && safeAction(refreshFromServer, "Could not refresh bookkeeping"));
+    await transactions;
   }
 
   return { renderBookkeepingSurface };

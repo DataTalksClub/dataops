@@ -687,6 +687,7 @@ describe("Finance surface boundary", () => {
 
   test("a first visit draws the table when the transactions arrive, without waiting for the summary, review or statement lines", async () => {
     const books = monthServer();
+    books.hold("/api/bookkeeping/invoices");
     books.hold("/api/finance/summary?year=2026");
     books.hold("/api/bookkeeping/review?period=2026-11");
     books.hold("/api/reconcile/months/2026-11");
@@ -696,6 +697,8 @@ describe("Finance surface boundary", () => {
     assert.match(shown(document), /Synthetic Hosting/);
     assert.match(shown(document), /Synthetic Tools/);
     assert.doesNotMatch(shown(document), /Loading transactions/);
+    assert.doesNotMatch(shown(document), /Synthetic Draft Vendor/);
+    assert.match(document.surface.querySelector("[data-bk-invoice-load]").innerHTML, /Loading forwarded invoices/);
     // The section the summary fills says so in its own place.
     assert.match(shown(document), /Loading tax and health-insurance entries/);
     assert.doesNotMatch(shown(document), /data-review-state="pending"/);
@@ -705,9 +708,11 @@ describe("Finance surface boundary", () => {
     assert.match(shown(document), /data-review-state="pending"/, "the review marks fill in when their read answers");
     books.release("/api/finance/summary?year=2026");
     books.release("/api/reconcile/months/2026-11");
+    books.release("/api/bookkeeping/invoices");
     await settle();
     assert.doesNotMatch(shown(document), /Loading tax and health-insurance entries/);
     assert.match(shown(document), /Synthetic Hosting/);
+    assert.match(shown(document), /Synthetic Draft Vendor/);
   });
 
   test("returning to a month shows its table, review marks and sections at once from memory, before any request answers", async () => {
