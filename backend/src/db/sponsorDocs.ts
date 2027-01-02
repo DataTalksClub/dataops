@@ -1,4 +1,4 @@
-import { projectDocumentEvent, stripDerivedDocumentFields, type DocumentEventMetadata } from '../sponsorDocs/eventMetadata';
+import { projectDocumentEvent, projectDocumentEvents, stripDerivedDocumentFields, type DocumentEventMetadata } from '../sponsorDocs/eventMetadata';
 import {
   createCipheriv,
   createDecipheriv,
@@ -11,11 +11,11 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
-  ScanCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
 
 import { TABLE_ARTIFACTS, TABLE_SESSIONS } from './tableNames';
+import { scanAllSegments } from './readAllPages';
 import { transactWrite } from './transactWrite';
 import {
   defaultContentForTemplate,
@@ -723,33 +723,21 @@ export async function listSponsorDocSummariesByCardId(
       return summary as unknown as SponsorDocSummary;
     })
     .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
-  const result: SponsorDocSummary[] = [];
-  for (const doc of summaries) result.push(await projectDocumentEvent(client, doc));
-  return result;
+  return projectDocumentEvents(client, summaries);
 }
 
 export async function listAllSponsorDocSummaries(
   client: DynamoDBDocumentClient,
 ): Promise<SponsorDocSummary[]> {
-  const summaries: SponsorDocSummary[] = [];
-  let exclusiveStartKey: Record<string, unknown> | undefined;
-  do {
-    const page = await client.send(
-      new ScanCommand({
-        TableName: TABLE_ARTIFACTS,
-        FilterExpression: 'begins_with(PK, :prefix)',
-        ExpressionAttributeValues: { ':prefix': 'CARD_SPONSOR_DOCS#' },
-        ExclusiveStartKey: exclusiveStartKey,
-      }),
-    );
-    for (const item of page.Items || []) {
-      const { PK, SK, ...summary } = item as Record<string, unknown>;
-      summaries.push(summary as unknown as SponsorDocSummary);
-    }
-    exclusiveStartKey = page.LastEvaluatedKey as Record<string, unknown> | undefined;
-  } while (exclusiveStartKey);
-  const result: SponsorDocSummary[] = [];
-  for (const doc of summaries) result.push(await projectDocumentEvent(client, doc));
+  const items = await scanAllSegments(client, {
+    TableName: TABLE_ARTIFACTS,
+    // Fully drained prefix scans can be narrowed by the PostgreSQL adapter.
+    FilterExpression: 'begins_with(#dataopsPartition, :prefix)',
+    ExpressionAttributeNames: { '#dataopsPartition': 'PK' },
+    ExpressionAttributeValues: { ':prefix': 'CARD_SPONSOR_DOCS#' },
+  });
+  const summaries = items.map(({ PK, SK, ...summary }) => summary as unknown as SponsorDocSummary);
+  const result = await projectDocumentEvents(client, summaries);
   return result.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 

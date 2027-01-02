@@ -350,7 +350,10 @@ async function organizationMoney(client: DynamoDBDocumentClient, today: string) 
 }
 
 export async function handleSponsorCrmRoutes(path: string, method: string, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
-  const defaultAssigneeId = await resolveDefaultAssigneeId(client);
+  const pipelineRead = path === '/api/sponsor-crm/pipeline' && method === 'GET';
+  const pipelineView = event.queryStringParameters?.savedView;
+  const needsDefaultAssignee = !pipelineRead || Boolean(pipelineView && !actor(event));
+  const defaultAssigneeId = needsDefaultAssignee ? await resolveDefaultAssigneeId(client) : null;
   const body = parse(event), user = actor(event) || defaultAssigneeId || '', today = todayOf(event);
   if (body && 'rehomedTo' in body) return json(400, { error: 'Archival provenance is read-only' });
 
@@ -428,7 +431,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     }
   }
 
-  if (path === '/api/sponsor-crm/pipeline' && method === 'GET') {
+  if (pipelineRead) {
     let query = event.queryStringParameters || {};
     const error = validateList(event);
     if (error) return json(400, { error });

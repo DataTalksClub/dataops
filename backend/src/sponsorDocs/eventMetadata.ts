@@ -58,39 +58,76 @@ export async function readDocumentEventMetadata(
   required: boolean,
   docId?: string,
 ): Promise<DocumentEventMetadata | null> {
-  let card = await getCardConsistent(client, cardOrOwnerId);
-  const episode = !card ? await getPodcastEpisode(client, cardOrOwnerId) : null;
-  if (!card && episode?.cardId) {
-    card = await getCardConsistent(client, episode.cardId);
-  }
+  return resolveDocumentEvent(eventSources(client), cardOrOwnerId, required, docId);
+}
+
+async function listHolds(client: DynamoDBDocumentClient): Promise<StoredEventAuthority[]> {
+  const holds: StoredEventAuthority[] = [];
+  let cursor: Record<string, unknown> | undefined;
+  do {
+    const page = await client.send(new ScanCommand({
+      TableName: TABLE_CALENDAR,
+      ConsistentRead: true,
+      FilterExpression: 'begins_with(#dataopsPartition, :prefix)',
+      ExpressionAttributeNames: { '#dataopsPartition': 'PK' },
+      ExpressionAttributeValues: { ':prefix': 'CALHOLD#' },
+      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+    }));
+    for (const raw of page.Items || []) holds.push(raw as unknown as StoredEventAuthority);
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+  return holds;
+}
+
+function memoizeById<T>(load: (id: string) => Promise<T>) {
+  const reads = new Map<string, Promise<T>>();
+  return (id: string) => {
+    let read = reads.get(id);
+    if (!read) {
+      read = load(id);
+      reads.set(id, read);
+    }
+    return read;
+  };
+}
+
+function eventSources(client: DynamoDBDocumentClient) {
+  let holds: Promise<StoredEventAuthority[]> | undefined;
+  return {
+    card: memoizeById((id) => getCardConsistent(client, id)),
+    episode: memoizeById((id) => getPodcastEpisode(client, id)),
+    intake: memoizeById((id) => getGuestIntakeJob(client, id)),
+    hold: memoizeById(async (id): Promise<StoredEventAuthority | undefined> => {
+      const key = `CALHOLD#${id}`;
+      const result = await client.send(new GetCommand({ TableName: TABLE_CALENDAR, Key: { PK: key, SK: key }, ConsistentRead: true }));
+      return result.Item as unknown as StoredEventAuthority | undefined;
+    }),
+    holds: () => (holds ??= listHolds(client)),
+  };
+}
+
+async function resolveDocumentEvent(
+  sources: ReturnType<typeof eventSources>,
+  cardOrOwnerId: string,
+  required: boolean,
+  docId?: string,
+): Promise<DocumentEventMetadata | null> {
+  let card = await sources.card(cardOrOwnerId);
+  const episode = !card ? await sources.episode(cardOrOwnerId) : null;
+  if (!card && episode?.cardId) card = await sources.card(episode.cardId);
   const ownerIds = new Set([cardOrOwnerId, ...(card ? [card.id] : []), ...(episode ? [episode.id] : [])]);
   let holds: StoredEventAuthority[] = [];
   if (card?.eventTime?.eventKey.startsWith('hold_')) {
-    const id = card.eventTime.eventKey;
-    const key = `CALHOLD#${id}`;
-    const result = await client.send(new GetCommand({ TableName: TABLE_CALENDAR, Key: { PK: key, SK: key }, ConsistentRead: true }));
-    if (!result.Item || (result.Item.cardId && !ownerIds.has(String(result.Item.cardId)))) {
+    const hold = await sources.hold(card.eventTime.eventKey);
+    if (!hold || (hold.cardId && !ownerIds.has(String(hold.cardId)))) {
       throw new Error('Card event authority is missing or belongs to another Card');
     }
-    holds = [result.Item as unknown as StoredEventAuthority];
+    holds = [hold];
   } else if (!card?.eventTime) {
-    let cursor: Record<string, unknown> | undefined;
-    do {
-      const page = await client.send(new ScanCommand({
-        TableName: TABLE_CALENDAR,
-        ConsistentRead: true,
-        FilterExpression: 'begins_with(PK, :prefix)',
-        ExpressionAttributeValues: { ':prefix': 'CALHOLD#' },
-        ...(cursor ? { ExclusiveStartKey: cursor } : {}),
-      }));
-      for (const raw of page.Items || []) {
-        const item = raw as unknown as StoredEventAuthority;
-        const matchesOwner = Boolean(item.cardId && ownerIds.has(item.cardId));
-        const matchesDocUrl = Boolean(docId && typeof item.documentUrl === 'string' && item.documentUrl.includes(docId));
-        if (matchesOwner || matchesDocUrl) holds.push(item);
-      }
-      cursor = page.LastEvaluatedKey;
-    } while (cursor);
+    holds = (await sources.holds()).filter((hold) =>
+      (hold.cardId && ownerIds.has(hold.cardId))
+      || (docId && typeof hold.documentUrl === 'string' && hold.documentUrl.includes(docId)),
+    );
   }
   if (!card && !episode && !holds.length) {
     if (required) throw new Error('Event document must link its owning Card; reconcile the document relationship');
@@ -122,7 +159,7 @@ export async function readDocumentEventMetadata(
   const startIso = hold?.startIso || card?.eventTime?.startIso || (episode as { recordingStartIso?: string | null } | null)?.recordingStartIso || undefined;
   const endIso = hold?.endIso || card?.eventTime?.endIso;
   const durationMinutes = startIso && endIso ? Math.round((Date.parse(endIso) - Date.parse(startIso)) / 60000) : hold?.durationMinutes;
-  const intakeJob = card?.guestIntake?.jobId ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
+  const intakeJob = card?.guestIntake?.jobId ? await sources.intake(card.guestIntake.jobId) : null;
   const timeZone = hold?.timeZone || card?.eventTime?.timeZone || card?.templateDefinitionSnapshot.eventPolicy?.timeZone || 'Europe/Berlin';
   let date = card?.anchorDate?.slice(0, 10) || episode?.recordingDate?.slice(0, 10) || null;
   let time: string | null = null;
@@ -176,18 +213,36 @@ export function stripDerivedDocumentFields<
   return next;
 }
 
-export async function projectDocumentEvent<
-  T extends {
-    id?: string;
-    cardId: string;
-    template: SponsorDocTemplateKey;
-    title: string;
-    publicationDate: string | null;
-    content?: Record<string, string>;
-    eventMetadata?: DocumentEventMetadata;
-  },
->(client: DynamoDBDocumentClient, doc: T): Promise<T> {
-  const metadata = await readDocumentEventMetadata(client, doc.cardId, isEventDocumentTemplate(doc.template), doc.id);
+type EventDocument = {
+  id?: string;
+  cardId: string;
+  template: SponsorDocTemplateKey;
+  title: string;
+  publicationDate: string | null;
+  content?: Record<string, string>;
+  eventMetadata?: DocumentEventMetadata;
+};
+
+export function projectDocumentEvent<T extends EventDocument>(client: DynamoDBDocumentClient, doc: T): Promise<T> {
+  return projectEvent(eventSources(client), doc);
+}
+
+/** Shares authority reads across a list while preserving its order and consistency settings. */
+export async function projectDocumentEvents<T extends EventDocument>(client: DynamoDBDocumentClient, docs: T[]): Promise<T[]> {
+  const sources = eventSources(client);
+  const projected = new Array<T>(docs.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(24, docs.length) }, async () => {
+    while (next < docs.length) {
+      const index = next++;
+      projected[index] = await projectEvent(sources, docs[index]);
+    }
+  }));
+  return projected;
+}
+
+async function projectEvent<T extends EventDocument>(sources: ReturnType<typeof eventSources>, doc: T): Promise<T> {
+  const metadata = await resolveDocumentEvent(sources, doc.cardId, isEventDocumentTemplate(doc.template), doc.id);
   if (!metadata) return doc;
   const content = doc.content ? { ...doc.content } : undefined;
   if (content) {

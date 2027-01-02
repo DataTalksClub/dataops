@@ -78,7 +78,7 @@ export type DealMoneyFacts = {
   lastPaymentOn?: string;
 };
 
-export function deriveMoney(facts: DealMoneyFacts | undefined): MoneyState {
+export function deriveMoney(facts: Pick<DealMoneyFacts, 'invoiceState' | 'paymentState' | 'timingState'> | undefined): MoneyState {
   if (!facts || facts.invoiceState !== 'issued') return 'none';
   if (facts.paymentState === 'paid') return 'paid';
   if (facts.timingState === 'overdue') return 'overdue';

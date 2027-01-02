@@ -1,9 +1,8 @@
-import type { Task } from '../types';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCrmRecord, listCrmRecords, listDealDeliverables, listOrganizationContacts, type CrmRecord } from '../db/sponsorCrm';
-import { listDealTasks, listOpenDealTasks, openTasksOf } from '../db/taskSubjects';
+import { listDealTasks, listPipelineDealTasks, openTasksOf, type PipelineTask } from '../db/taskSubjects';
 import { financeEnabled } from '../sponsorFinance/repository';
-import { dealMoneyFacts, scopedDealMoneyFacts, type LedgerRow } from '../sponsorFinance/ledger';
+import { listDealMoneyStates, scopedDealMoneyFacts, type LedgerRow } from '../sponsorFinance/ledger';
 import { deriveFulfillment, deriveMoney, realDate } from './model';
 
 export const PIPELINE_STAGES = ['open', 'agreed', 'invoiced', 'running', 'closed', 'lost'] as const;
@@ -31,11 +30,11 @@ export function needsInboundReview(inbound: unknown, outbound: unknown, today: s
   return Number.isFinite(age) && age >= 0 && age <= 30;
 }
 
-export function pipelineTaskDate(task: Task): string {
+export function pipelineTaskDate(task: PipelineTask): string {
   return String(task.status === 'waiting' || task.waitingFor || task.followUpAt ? task.followUpAt || '' : task.date || '').slice(0, 10);
 }
 
-export function pipelineTaskDeferred(task: Task, today: string, now = Date.now()): boolean {
+export function pipelineTaskDeferred(task: PipelineTask, today: string, now = Date.now()): boolean {
   return String(task.snoozedUntil || '').slice(0, 10) > today
     || Boolean(task.notBeforeAt && Date.parse(task.notBeforeAt) > now)
     || Boolean((task.status === 'waiting' || task.waitingFor || task.followUpAt) && pipelineTaskDate(task) > today);
@@ -52,17 +51,18 @@ export function pipelineStage(deal: CrmRecord, money: string, fulfillment: strin
 type PipelineSources = {
   organizations: CrmRecord[]; contacts: CrmRecord[]; deals: CrmRecord[]; deliverables: CrmRecord[];
   /** Open Tasks by deal id. */
-  tasks: Map<string, Task[]>;
-  facts: Map<string, LedgerRow>;
+  tasks: Map<string, PipelineTask[]>;
+  facts: Map<string, Pick<LedgerRow, 'invoiceState' | 'paymentState' | 'timingState'>>;
 };
 
 /** Every deal's row: one request-wide CRM snapshot and one open-Task read. */
 async function portfolioSources(client: DynamoDBDocumentClient, today: string): Promise<PipelineSources> {
-  const [organizations, contacts, deals, deliverables, tasks] = await Promise.all([
+  const dealRead = listCrmRecords(client, 'deal');
+  const [organizations, contacts, deals, deliverables, tasks, facts] = await Promise.all([
     listCrmRecords(client, 'organization'), listCrmRecords(client, 'contact'),
-    listCrmRecords(client, 'deal'), listCrmRecords(client, 'deliverable'), listOpenDealTasks(client),
+    dealRead, listCrmRecords(client, 'deliverable'), listPipelineDealTasks(client, today),
+    listDealMoneyStates(client, today, dealRead),
   ]);
-  const facts = await dealMoneyFacts(client, today, { organizations, deals, deliverables });
   return { organizations, contacts, deals, deliverables, tasks, facts };
 }
 

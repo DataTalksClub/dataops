@@ -1,6 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCrmRecord, listCrmRecords, type CrmRecord } from '../db/sponsorCrm';
-import { dealMoneyFacts } from '../sponsorFinance/ledger';
+import { listDealMoneyStates } from '../sponsorFinance/ledger';
 import { deriveMoney, realDate, relationshipTag } from '../sponsorCrm/model';
 import { lastTouchOf } from '../sponsorCrm/coldContacts';
 import { berlinToday } from './berlin';
@@ -288,13 +288,13 @@ async function companyContext(
   client: DynamoDBDocumentClient,
   today: string,
 ): Promise<CompanyContext & { organizations: CrmRecord[] }> {
-  const [organizations, contacts, deals, deliverables] = await Promise.all([
+  const dealRead = listCrmRecords(client, 'deal');
+  const [organizations, contacts, deals, facts] = await Promise.all([
     listCrmRecords(client, 'organization'),
     listCrmRecords(client, 'contact'),
-    listCrmRecords(client, 'deal'),
-    listCrmRecords(client, 'deliverable'),
+    dealRead,
+    listDealMoneyStates(client, today, dealRead),
   ]);
-  const facts = await dealMoneyFacts(client, today, { organizations, deals, deliverables });
   const dealsByOrg = new Map<string, CrmRecord[]>();
   for (const deal of deals) {
     const orgId = String(deal.organizationId || '');

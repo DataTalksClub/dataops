@@ -67,19 +67,21 @@ async function ledgerSources(client: DynamoDBDocumentClient, ids: string[]) {
 }
 
 /** The stored finance facts a ledger is built from. */
-type FinanceSources = {
+type PaymentSources = {
   states: Map<string, FinanceState>;
   recorded: Map<string, RecordedPayment>;
+};
+
+type FinanceSources = PaymentSources & {
   /** First day each deal's sponsor was followed up with, by deal id. */
   chased: Map<string, string>;
 };
 
-/** Every deal's finance facts: the whole finance partitions and one pass over Task history. */
-async function portfolioSources(client: DynamoDBDocumentClient): Promise<FinanceSources> {
-  const [financeStates, financePayments, chased] = await Promise.all([
+/** Payment rows and invoice state for the whole portfolio. */
+async function portfolioPaymentSources(client: DynamoDBDocumentClient): Promise<PaymentSources> {
+  const [financeStates, financePayments] = await Promise.all([
     listCrmItems(client, 'SPONSOR_FINANCE#'),
     listCrmItems(client, 'SPONSOR_FINANCE_PAYMENT#'),
-    chaseDates(client),
   ]);
   const states = new Map<string, FinanceState>();
   const recorded = new Map<string, RecordedPayment>();
@@ -87,7 +89,12 @@ async function portfolioSources(client: DynamoDBDocumentClient): Promise<Finance
     if (item.recordType === 'sponsor-finance') states.set(String(item.dealId), item as unknown as FinanceState);
     else if (item.recordType === 'sponsor-finance-payment') recorded.set(String(item.id), item as unknown as RecordedPayment);
   }
-  return { states, recorded, chased };
+  return { states, recorded };
+}
+
+async function portfolioSources(client: DynamoDBDocumentClient): Promise<FinanceSources> {
+  const [payments, chased] = await Promise.all([portfolioPaymentSources(client), chaseDates(client)]);
+  return { ...payments, chased };
 }
 
 /**
@@ -149,14 +156,89 @@ export async function financeLedger(
   return buildLedger(client, today, { organizations, deals, deliverables }, sources);
 }
 
+/** Payment-matching candidates. Their order does not include Task chase history. */
+export async function financePaymentRows(client: DynamoDBDocumentClient, today = berlinDate()): Promise<Omit<LedgerRow, 'followUp'>[]> {
+  const [organizations, deals, deliverables, payments] = await Promise.all([
+    listCrmRecords(client, 'organization'),
+    listCrmRecords(client, 'deal'),
+    listCrmRecords(client, 'deliverable'),
+    portfolioPaymentSources(client),
+  ]);
+  const ledger = await buildLedger(client, today, { organizations, deals, deliverables }, { ...payments, chased: new Map() });
+  return ledger.rows.map(({ followUp, ...row }) => row);
+}
+
+function invoicePaymentFacts(
+  state: FinanceState,
+  recorded: PaymentSources['recorded'],
+  sources: Map<string, Record<string, unknown>>,
+  today: string,
+) {
+  let coherent = true;
+  let paid = 0n;
+  const paymentDates: string[] = [];
+  const yearPaid: bigint[] = [];
+  for (const linkId of state.paymentLinkIds) {
+    const source = sources.get(linkId.split('#').at(-1)!);
+    if (!source) { coherent = false; continue; }
+    try {
+      const amount = paymentAmountInInvoiceCurrency(source, state.currency);
+      paid += amount;
+      const date = String(source.paidDate || source.transactionDate || '');
+      paymentDates.push(date);
+      if (date.slice(0, 4) === today.slice(0, 4)) yearPaid.push(amount);
+    } catch { coherent = false; }
+  }
+  const unconfirmed: NonNullable<LedgerRow['recordedPayments']> = [];
+  for (const id of state.recordedPaymentIds || []) {
+    const record = recorded.get(id);
+    if (!record || record.currency !== state.currency) { coherent = false; continue; }
+    unconfirmed.push({ id: record.paymentId, amount: record.amount, receivedOn: record.receivedOn });
+    scaledMoney(record.amount);
+    // A report awaits verification; it is visible but is not booked cash.
+  }
+  const due = state.amountDue ? scaledMoney(state.amountDue) : undefined;
+  const settlement = due !== undefined && state.currency ? settlementBalance(due, paid, state.currency, state.settlementAdjustment)
+    : { adjusted: 0n, outstanding: 0n, coherent: !state.settlementAdjustment };
+  if (!settlement.coherent) coherent = false;
+  const states_ = deriveStates(state, paid + settlement.adjusted, due, coherent, today);
+  const outstanding = due !== undefined && coherent ? settlement.outstanding : undefined;
+  return { states_, unconfirmed, paid, adjusted: settlement.adjusted, outstanding, paymentDates, yearPaid };
+}
+
+function readLinkedPayments(client: DynamoDBDocumentClient, states: PaymentSources['states']) {
+  const linkedIds = [...states.values()].flatMap((state) => state.paymentLinkIds.map((id) => id.split('#').at(-1)!));
+  return ledgerSources(client, [...new Set(linkedIds)]);
+}
+
+/** Only the invoice, payment and timing states used by CRM list money labels. */
+export async function listDealMoneyStates(
+  client: DynamoDBDocumentClient,
+  today: string,
+  deals: Promise<CrmPreload['deals']>,
+): Promise<Map<string, ReturnType<typeof deriveStates>>> {
+  const facts = new Map<string, ReturnType<typeof deriveStates>>();
+  if (!financeEnabled()) return facts;
+  const paymentSources = portfolioPaymentSources(client).then(async (payments) => ({
+    ...payments,
+    linked: await readLinkedPayments(client, payments.states),
+  }));
+  const [records, { states, recorded, linked }] = await Promise.all([deals, paymentSources]);
+  for (const { id } of records) {
+    const state = states.get(id);
+    if (!state?.issuedOn || state.voidedAt) continue;
+    facts.set(id, invoicePaymentFacts(state, recorded, linked, today).states_);
+  }
+  return facts;
+}
+
 async function buildLedger(
   client: DynamoDBDocumentClient,
   today: string,
   { organizations, deals, deliverables }: CrmPreload,
   { states, recorded, chased }: FinanceSources,
 ): Promise<FinanceLedger> {
-  const linkedIds = [...states.values()].flatMap((state) => state.paymentLinkIds.map((id) => id.split('#').at(-1)!));
-  const sources = await ledgerSources(client, [...new Set(linkedIds)]);
+  const sources = await readLinkedPayments(client, states);
   const orgName = new Map<string, string>(organizations.map((item) => [item.id, String(item.displayName || 'Unknown sponsor')]));
   const rows: LedgerRow[] = [];
   const totals = new Map<string, { outstanding: bigint; overdue: bigint; notInvoiced: bigint; paidThisYear: bigint }>();
@@ -198,40 +280,13 @@ async function buildLedger(
       });
       continue;
     }
-    let coherent = true;
-    let paid = 0n;
-    const paymentDates: string[] = [];
-    const yearPaid: bigint[] = [];
-    for (const linkId of state.paymentLinkIds) {
-      const source = sources.get(linkId.split('#').at(-1)!);
-      if (!source) { coherent = false; continue; }
-      try {
-        const amount = paymentAmountInInvoiceCurrency(source, state.currency);
-        paid += amount;
-        const date = String(source.paidDate || source.transactionDate || '');
-        paymentDates.push(date);
-        if (date.slice(0, 4) === today.slice(0, 4)) yearPaid.push(amount);
-      } catch { coherent = false; }
-    }
-    const unconfirmed: NonNullable<LedgerRow['recordedPayments']> = [];
-    for (const id of state.recordedPaymentIds || []) {
-      const record = recorded.get(id);
-      if (!record || record.currency !== state.currency) { coherent = false; continue; }
-      unconfirmed.push({ id: record.paymentId, amount: record.amount, receivedOn: record.receivedOn });
-      scaledMoney(record.amount);
-      // A report awaits verification; it is visible but is not booked cash.
-    }
-    const due = state.amountDue ? scaledMoney(state.amountDue) : undefined;
-    const settlement = due !== undefined && state.currency ? settlementBalance(due, paid, state.currency, state.settlementAdjustment)
-      : { adjusted: 0n, outstanding: 0n, coherent: !state.settlementAdjustment };
-    if (!settlement.coherent) coherent = false;
-    const states_ = deriveStates(state, paid + settlement.adjusted, due, coherent, today);
+    const { states_, unconfirmed, paid, adjusted, outstanding, paymentDates, yearPaid } =
+      invoicePaymentFacts(state, recorded, sources, today);
     const followUp = deriveFollowUp({
       dealStatus: String(deal.status), ...states_, reportedPayments: unconfirmed.length > 0,
       requestBy: state.invoiceRequestedAt ? undefined : state.requestBy,
       expectedInvoiceBy: state.expectedInvoiceBy, dueOn: state.dueOn, sentOn: state.sentOn, chasedOn: chased.get(deal.id), waitingOn: state.waitingOn, deliveredOn: delivered,
     }, today);
-    const outstanding = due !== undefined && coherent ? settlement.outstanding : undefined;
     const row: LedgerRow = {
       ...base,
       ...(state.amountDue ? { amountDue: state.amountDue } : {}),
@@ -242,7 +297,7 @@ async function buildLedger(
       ...(state.sentOn ? { sentOn: state.sentOn } : {}),
       ...(state.dueOn ? { dueOn: state.dueOn } : {}),
       ...(states_.timingState === 'overdue' && state.dueOn ? { daysOverdue: daysBetween(state.dueOn, today) } : {}),
-      ...(outstanding !== undefined ? { paid: displayMoney(paid), adjusted: displayMoney(settlement.adjusted), outstanding: displayMoney(outstanding) } : {}),
+      ...(outstanding !== undefined ? { paid: displayMoney(paid), adjusted: displayMoney(adjusted), outstanding: displayMoney(outstanding) } : {}),
       ...(paymentDates.length ? { lastPaymentOn: paymentDates.sort().at(-1) } : {}),
       ...(unconfirmed.length ? { recordedPayments: unconfirmed } : {}),
       ...(state.settlementAdjustment ? { settlementAdjustment: state.settlementAdjustment } : {}),

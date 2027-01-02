@@ -1,10 +1,13 @@
-import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand, type DynamoDBDocumentClient, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
 
 import type { Task, TaskSubject, TaskSubjectType } from '../types';
 import { getPlan } from '../plans/store';
 import { getTuitionAgreement } from './tuition';
 import { getCrmRecord } from './sponsorCrm';
 import { listOpenSponsorDealTasks, listTasksAboutSubjects } from './tasks';
+import { readAllPages } from './readAllPages';
+import { TABLE_TASKS } from './tableNames';
+import { berlinDaysBefore } from '../crmWorkspace/berlin';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
@@ -97,8 +100,11 @@ export async function attachSubjects<T extends Task>(client: DynamoDBDocumentCli
 
 /** Open Tasks (todo or waiting) about sponsor deals, grouped by deal id, earliest date first. */
 export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise<Map<string, Task[]>> {
-  const open = await listOpenSponsorDealTasks(client);
-  const byDeal = new Map<string, Task[]>();
+  return groupDealTasks(await listOpenSponsorDealTasks(client));
+}
+
+function groupDealTasks<T extends PipelineTask>(open: T[]): Map<string, T[]> {
+  const byDeal = new Map<string, T[]>();
   for (const task of open) {
     const dealId = sponsorDealOf(task);
     if (!dealId) continue;
@@ -108,6 +114,63 @@ export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise
   }
   for (const list of byDeal.values()) list.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id));
   return byDeal;
+}
+
+export type PipelineTask = Pick<Task,
+  'id' | 'cardId' | 'subject' | 'adoptedSponsorDealId' | 'date' | 'status' | 'description' |
+  'assigneeId' | 'waitingFor' | 'followUpAt' | 'snoozedUntil' | 'notBeforeAt'
+>;
+
+/** A pipeline row needs only the task's next-action fields. */
+export async function listPipelineDealTasks(client: DynamoDBDocumentClient, today: string): Promise<Map<string, PipelineTask[]>> {
+  const deadlines = [1095, 730, 540, 455, 365, 270, 180, 120, 90, 60, 30, 21, 14, 7, 3, 0, -7, -30, -90, -365]
+    .map((offset) => berlinDaysBefore(today, offset));
+  const reads = await Promise.all(['todo', 'waiting'].map(async (status) => {
+    const input: QueryCommandInput = {
+      TableName: TABLE_TASKS,
+      IndexName: 'GSI-Status',
+      KeyConditionExpression: '#s = :status',
+      FilterExpression: 'subject.#type = :deal OR attribute_exists(adoptedSponsorDealId)',
+      ProjectionExpression: '#id, cardId, subject, adoptedSponsorDealId, #date, #s, description, assigneeId, waitingFor, followUpAt, snoozedUntil, notBeforeAt',
+      ExpressionAttributeNames: { '#id': 'id', '#s': 'status', '#date': 'date', '#type': 'type' },
+      ExpressionAttributeValues: { ':status': status, ':deal': 'sponsor-deal' },
+    };
+    const first = await client.send(new QueryCommand(input));
+    if (!first.LastEvaluatedKey) return first.Items || [];
+
+    // Resume the first date range with the full cursor, including tasks that
+    // share its date. The other ranges use independent index queries so a
+    // large backlog doesn't turn into one round trip per page in series.
+    const cursor = first.LastEvaluatedKey;
+    const boundaries = deadlines.filter((day) => typeof cursor.date === 'string' && day > cursor.date);
+    const ranges = await Promise.all(Array.from({ length: boundaries.length + 1 }, async (_, i) => {
+      const after = boundaries[i - 1];
+      const through = boundaries[i];
+      let condition = '';
+      const values = { ...input.ExpressionAttributeValues };
+      if (after && through) {
+        condition = ' AND #date BETWEEN :after AND :through';
+        values[':after'] = after;
+        values[':through'] = through;
+      } else if (through) {
+        condition = ' AND #date <= :through';
+        values[':through'] = through;
+      } else if (after) {
+        condition = ' AND #date > :after';
+        values[':after'] = after;
+      }
+      const rows = await readAllPages(client, (ExclusiveStartKey) => new QueryCommand({
+        ...input,
+        KeyConditionExpression: input.KeyConditionExpression + condition,
+        ExpressionAttributeValues: values,
+        ExclusiveStartKey: ExclusiveStartKey ?? (i === 0 ? cursor : undefined),
+      }));
+      // BETWEEN is inclusive, so only the preceding range owns the shared day.
+      return after && through ? rows.filter((row) => row.date !== after) : rows;
+    }));
+    return [...(first.Items || []), ...ranges.flat()];
+  }));
+  return groupDealTasks(reads.flat() as PipelineTask[]);
 }
 
 const isOpen = (task: Task) => task.status === 'todo' || task.status === 'waiting';
