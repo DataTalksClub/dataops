@@ -2,14 +2,14 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { createHash } from 'crypto';
 import { Readable } from 'stream';
-import { PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { PutCommand, ScanCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { getBookkeepingItem, listBookkeepingItems, putBookkeepingItem } from '../src/db/bookkeeping';
-import { TABLE_BOOKKEEPING } from '../src/db/tableNames';
+import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
 import { setBookkeepingStorageForTests } from '../src/routes/bookkeepingShared';
-import { scoreDocument, scoreSponsorDeal } from '../src/routes/bookkeepingSuggestions';
+import { scoreDocument, scoreSponsorDeal, transactionSuggestions } from '../src/routes/bookkeepingSuggestions';
 import type { LedgerRow } from '../src/sponsorFinance/ledger';
 
 const invoke = (method: string, path: string, body?: unknown) =>
@@ -89,6 +89,45 @@ describe('bookkeeping matching suggestions', () => {
       assert.equal(listed.some((item: any) => String(item.PK || '').startsWith('SPONSOR')), false);
       const body = JSON.parse((await invoke('GET', `/api/bookkeeping/transactions/${income.id}/suggestions`)).body);
       assert.deepEqual(body.sponsor, { linkedDealId: 'deal-claimed', deals: [] });
+    });
+
+    it('does not read chase history for unique scores and preserves the full ledger order for ties', async () => {
+      process.env.SPONSOR_FINANCE_ENABLED = 'true';
+      const store = (pk: string, value: Record<string, unknown>, table = TABLE_SPONSOR_CRM) =>
+        client.send(new PutCommand({ TableName: table, Item: { PK: pk, SK: pk, ...value } }));
+      const addDeal = async (id: string, name: string) => {
+        await store(`ORGANIZATION#${id}`, { id, displayName: name });
+        await store(`DEAL#${id}`, { id, organizationId: id, status: 'agreed' });
+        await store(`SPONSOR_FINANCE#${id}`, {
+          recordType: 'sponsor-finance', id, dealId: id, invoiceRequirement: 'required',
+          amountDue: '5000', currency: 'EUR', issuedOn: '2055-02-01', dueOn: '2055-02-20', paymentLinkIds: [],
+        });
+      };
+      await addDeal('tie-a', 'Alpha');
+      await store('TASK#test-suggestion-chase', {
+        subject: { type: 'sponsor-deal', id: 'tie-a' },
+        taskHistory: [{ action: 'follow-up-sent', createdAt: '2026-02-21T00:00:00Z' }],
+      }, TABLE_TASKS);
+
+      const income = { id: 'test-unlinked-payment', entryType: 'income', amount: '5000', currency: 'EUR', transactionDate: '2055-02-18' };
+      let chaseScans = 0;
+      const send = client.send;
+      client.send = ((command: unknown, ...args: unknown[]) => {
+        if (command instanceof ScanCommand && command.input.TableName === TABLE_TASKS) chaseScans++;
+        return Reflect.apply(send, client, [command, ...args]);
+      }) as typeof client.send;
+      try {
+        const one = await transactionSuggestions(client, income);
+        assert.deepEqual(one.sponsor.deals.map(({ dealId }) => dealId), ['tie-a']);
+        assert.equal(chaseScans, 0);
+
+        await addDeal('tie-b', 'Beta');
+        const tied = await transactionSuggestions(client, income);
+        assert.deepEqual(tied.sponsor.deals.map(({ dealId }) => dealId), ['tie-b', 'tie-a']);
+        assert.ok(chaseScans > 0);
+      } finally {
+        client.send = send;
+      }
     });
 
     it('stores what a document says, and keeps an unreadable one marked as read', async () => {

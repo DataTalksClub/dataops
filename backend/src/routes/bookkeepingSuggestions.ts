@@ -20,7 +20,7 @@ import { pdfText } from "../invoices/extract";
 import { EUR_COMPONENT_FIELDS, withConsistentEurComponents, type EurComponentFields } from "../invoices/eurComponents";
 import { extractFinancePdf } from "../invoices/financeExtraction";
 import type { InvoiceFields, Invoice } from "../invoices/model";
-import { financeLedger, type LedgerRow } from "../sponsorFinance/ledger";
+import { financeLedger, financePaymentRows, type LedgerRow } from "../sponsorFinance/ledger";
 import { financeEnabled } from "../sponsorFinance/repository";
 import { json, publicDocument, s3 } from "./bookkeepingShared";
 import { recordRequestError } from '../requestErrorLog';
@@ -108,7 +108,7 @@ export function scoreDocument(transaction: Record_, facts: DocumentFacts) {
 }
 
 /** How well a sponsor deal still waiting for payment fits an income transaction. */
-export function scoreSponsorDeal(transaction: Record_, row: LedgerRow) {
+export function scoreSponsorDeal(transaction: Record_, row: Omit<LedgerRow, "followUp">) {
   if (transaction.entryType !== "income") return null;
   const sameCurrency = row.currency === transaction.currency;
   // A payment recorded from a bank report before its row existed: this row confirms it.
@@ -216,8 +216,8 @@ export async function autoAttachConfidentEvidence(client: DynamoDBDocumentClient
   return attached;
 }
 
-export async function transactionSuggestions(client: DynamoDBDocumentClient, transaction: Record_) {
-  const documents = (await listBookkeepingItems(client, "document"))
+function documentSuggestions(documents: Record_[], transaction: Record_) {
+  return documents
     .filter((document) =>
       document.status === "active" &&
       ["invoice", "receipt"].includes(String(document.documentType)) &&
@@ -235,32 +235,48 @@ export async function transactionSuggestions(client: DynamoDBDocumentClient, tra
       score: match!.score,
       reasons: match!.reasons,
     }));
-  let sponsor: { linkedDealId: string | null; deals: unknown[] } = { linkedDealId: null, deals: [] };
-  if (transaction.entryType === "income" && financeEnabled()) {
-    const linkedDealId = await transactionSponsorDeal(client, String(transaction.id));
-    const deals = linkedDealId
-      ? []
-      : (await financeLedger(client)).rows
-          .map((row) => ({ row, match: scoreSponsorDeal(transaction, row) }))
-          .filter((entry) => entry.match)
-          .sort((a, b) => b.match!.score - a.match!.score)
-          .slice(0, 3)
-          .map(({ row, match }) => ({
-            dealId: row.dealId,
-            organizationName: row.organizationName,
-            dealTitle: row.dealTitle,
-            amountDue: row.amountDue,
-            outstanding: row.outstanding,
-            currency: row.currency,
-            dueOn: row.dueOn,
-            paymentState: row.paymentState,
-            ...(match!.replacesPaymentId ? { replacesPaymentId: match!.replacesPaymentId } : {}),
-            score: match!.score,
-            reasons: match!.reasons,
-          }));
-    sponsor = { linkedDealId, deals };
+}
+
+async function sponsorSuggestions(client: DynamoDBDocumentClient, transaction: Record_) {
+  if (transaction.entryType !== "income" || !financeEnabled()) return { linkedDealId: null, deals: [] };
+  const linkedDealId = await transactionSponsorDeal(client, String(transaction.id));
+  if (linkedDealId) return { linkedDealId, deals: [] };
+  const scoreRows = (rows: Array<Omit<LedgerRow, "followUp">>) => rows
+    .flatMap((row) => {
+      const match = scoreSponsorDeal(transaction, row);
+      return match ? [{ row, match }] : [];
+    })
+    .sort((a, b) => b.match.score - a.match.score);
+  let matches = scoreRows(await financePaymentRows(client));
+  // Equal scores retain the ledger's follow-up ordering. Only read chase
+  // history when a tie could change which suggestions appear or their order.
+  if (matches.slice(0, 3).some(({ match }, index) => match.score === matches[index + 1]?.match.score)) {
+    matches = scoreRows((await financeLedger(client)).rows);
   }
-  return { documents, sponsor };
+  return {
+    linkedDealId,
+    deals: matches.slice(0, 3).map(({ row, match }) => ({
+      dealId: row.dealId,
+      organizationName: row.organizationName,
+      dealTitle: row.dealTitle,
+      amountDue: row.amountDue,
+      outstanding: row.outstanding,
+      currency: row.currency,
+      dueOn: row.dueOn,
+      paymentState: row.paymentState,
+      ...(match.replacesPaymentId ? { replacesPaymentId: match.replacesPaymentId } : {}),
+      score: match.score,
+      reasons: match.reasons,
+    })),
+  };
+}
+
+export async function transactionSuggestions(client: DynamoDBDocumentClient, transaction: Record_) {
+  const [documents, sponsor] = await Promise.all([
+    listBookkeepingItems(client, "document"),
+    sponsorSuggestions(client, transaction),
+  ]);
+  return { documents: documentSuggestions(documents, transaction), sponsor };
 }
 
 export async function handleBookkeepingSuggestionRoutes(
