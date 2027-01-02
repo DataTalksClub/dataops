@@ -11,7 +11,7 @@ export const help = `dataops bookkeeping - keep DataOps transactions in step wit
 
 Usage
   dataops bookkeeping list [--search TEXT] [--month YYYY-MM] [--limit N] [--json]
-      List ledger transactions, newest first. --search matches counterparty,
+      List active rows, newest first. --search includes voided rows and matches counterparty,
       description, statement reference, comment and id (case-insensitive);
       --month filters by transaction month or booked period. Read-only: this
       is the CLI counterpart of the web bookkeeping ledger view.
@@ -120,8 +120,8 @@ Usage
       record those with: dataops inventory add --quantity N. Idempotent; items you removed or recorded by hand are never
       re-added. The monthly report pack runs the same sweep automatically.
 
-  To void or restore a duplicate ledger row during month reconciliation (admin only):
-  dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT --duplicate-of <ledger-id> [--yes]
+  To void or restore a duplicate or owner-excluded zero invoice during month reconciliation (admin only):
+  dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT (--duplicate-of <ledger-id> | --owner-decision) [--yes]
   dataops reconcile restore-ledger <ledger-id> --period YYYY-MM --reason TEXT [--yes]
 
 Bookkeeping writes print a dry run unless --apply is given. Reconciliation void
@@ -135,8 +135,8 @@ dapier checkout; the google-data-pull skill exports one <tab>.csv per tab):
 Keep any CSV export outside this repository: it is private finance data.
 `;
 
-async function transactions(api) {
-  const result = await api.get("/api/bookkeeping/transactions");
+async function transactions(api, includeVoided = false) {
+  const result = await api.get("/api/bookkeeping/transactions", includeVoided ? { query: { includeVoided: "true" } } : {});
   return Array.isArray(result?.items) ? result.items : [];
 }
 
@@ -478,7 +478,7 @@ export async function list(args, io) {
   const limit = args.limit === undefined ? 50 : Number(args.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new UsageError("--limit must be an integer between 1 and 1000.");
   const needle = args.search === undefined ? "" : String(args.search).trim().toLowerCase();
-  const items = await transactions(apiFor(args));
+  const items = await transactions(apiFor(args), Boolean(needle));
   const matched = items.filter((item) => {
     if (month && !(String(item.transactionDate || "").startsWith(month) || item.period === month)) return false;
     if (needle) {
@@ -491,7 +491,7 @@ export async function list(args, io) {
   if (!args.json) {
     for (const item of result.items) {
       const kind = [item.entryType, item.subtype, item.category].filter(Boolean).join(" / ");
-      io.print(`${item.transactionDate || "          "}  ${String(item.amount ?? "").padStart(10)} ${String(item.currency || "").padEnd(3)}  ${item.counterparty || "(no counterparty)"}  ${item.description || ""}${kind ? `  [${kind}]` : ""}  ${item.id}`);
+      io.print(`${item.transactionDate || "          "}  ${String(item.amount ?? "").padStart(10)} ${String(item.currency || "").padEnd(3)}  ${item.counterparty || "(no counterparty)"}  ${item.description || ""}${kind ? `  [${kind}]` : ""}  ${item.id}${item.voidStatus === "voided" ? `  [voided] ${item.voidReason || ""}` : ""}`);
     }
     io.print(`${result.total} ${result.total === 1 ? "row" : "rows"}${result.total > result.items.length ? `, first ${result.items.length} shown` : ""}.`);
   }

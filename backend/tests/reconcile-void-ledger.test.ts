@@ -164,4 +164,43 @@ describe("reconcile void-ledger", () => {
     assert.equal(restored.statusCode, 200, restored.body);
     assert.equal(JSON.parse(restored.body).mode, "restored");
   });
+
+  it("audits an explicit owner decision on a zero invoice without inventing a duplicate", async () => {
+    const invoice = { ...payout("invoice:zero"), sourceType: "invoice", invoiceId: "zero", entryType: "expense",
+      amount: "0.00", amountEur: "0", documentArtifactId: "zero-pdf" };
+    const { item } = await putBookkeepingItem(client, "bookkeeping", invoice);
+    const transactionId = item.id;
+    const body = { transactionId, reason: "Owner excludes unused free service", ownerDecision: true, confirm: true };
+    const call = (overrides: Record<string, unknown>) => reconcileCall(ADMIN, "void-ledger", { ...body, ...overrides });
+    assert.equal((await reconcileCall(OPERATOR, "void-ledger", body)).statusCode, 403);
+    for (const invalid of [{ reason: " " }, { reason: {} }, { ownerDecision: false }, { ownerDecision: "true" }, { duplicateOf: "another" }])
+      assert.equal((await call(invalid)).statusCode, 400);
+    for (const [i, fields] of [{ amount: "0.01" }, { amountEur: "1" }, { sourceType: "manual" }].entries()) {
+      const bad = await putBookkeepingItem(client, "bookkeeping", { ...invoice, sourceKey: "bad-" + i, ...fields });
+      assert.equal((await call({ transactionId: bad.item.id })).statusCode, 400);
+    }
+    const dry = await call({ confirm: false });
+    assert.equal(JSON.parse(dry.body).mode, "dry-run", dry.body);
+    assert.deepEqual(await getBookkeepingItem(client, "bookkeeping", transactionId), item);
+    const applied = await call({});
+    assert.equal(applied.statusCode, 200, applied.body);
+    const row = await getBookkeepingItem(client, "bookkeeping", transactionId);
+    assert.equal(row?.voidStatus, "voided");
+    assert.equal(row?.voidReason, body.reason);
+    assert.equal(row?.voidedBy, ADMIN);
+    assert.equal(row?.voidOwnerDecision, true);
+    assert.equal(row?.voidDuplicateOf, undefined);
+    assert.equal(row?.documentArtifactId, invoice.documentArtifactId);
+    assert.equal((row?.audit as Array<Record<string, unknown>>).at(-1)?.eventId, row?.voidEventId);
+    assert.equal(JSON.parse((await call({})).body).mode, "already-voided");
+    const log = (await buildMonth(client, PERIOD)).log.filter(e => e.detail.eventId === row?.voidEventId);
+    assert.equal(log.length, 1);
+    assert.equal(log[0].detail.ownerDecision, true);
+    assert.equal(log[0].detail.reason, body.reason);
+    assert.ok(!(await listTransactions(client)).some(r => r.id === transactionId));
+    assert.ok((await listTransactions(client, true, true)).some(r => r.id === transactionId && r.voidStatus === "voided"));
+    const restore = await reconcileCall(ADMIN, "restore-ledger", { transactionId, reason: "Owner reversal", confirm: true });
+    assert.equal(restore.statusCode, 200, restore.body);
+    assert.equal((await getBookkeepingItem(client, "bookkeeping", transactionId))?.voidStatus, "restored");
+  });
 });

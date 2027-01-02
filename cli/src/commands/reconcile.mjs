@@ -74,15 +74,13 @@ Usage
   dataops reconcile create-ledger <bank-key> --period YYYY-MM [--category C] [--description D]
       Create the missing ledger row and pair it with the bank row. Repeating the
       command for the same bank row reuses that ledger row.
-  dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT --duplicate-of <ledger-id> [--yes]
-      Soft-void one exact duplicate ledger row; dry run unless --yes. Requires
-      an admin, a reason, and an active duplicate row from the same period with
-      matching amount, currency and counterparty (dates within 3 days). Keeps
-      the row, its links and audit history; voided rows leave normal totals and
-      reconciliation until restored.
+  dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT (--duplicate-of <ledger-id> | --owner-decision) [--yes]
+      Admin only. Preview unless --yes. A duplicate requires an active row
+      in the same period with matching amount, currency and counterparty
+      within three days. --owner-decision applies only to zero-value invoices.
+      Both retain the row, evidence and reason outside active totals.
   dataops reconcile restore-ledger <ledger-id> --period YYYY-MM --reason TEXT [--yes]
-      Restore a previously voided row after checking its active duplicate twin;
-      dry run unless --yes. Requires an admin and is recorded in the audit log.
+      Admin only. Preview unless --yes. Duplicate voids require an active twin.
   dataops reconcile correct-eur <ledger-id> --period YYYY-MM --reason TEXT --proof TEXT [--gross N] [--net N] [--vat N] [--expected-updated-at ISO] [--apply]
       Correct the stored gross/net/VAT EUR components of one published,
       invoice-linked foreign-currency ledger row so they follow its
@@ -554,14 +552,18 @@ export async function note(args, io) {
 }
 
 export async function voidLedger(args, io) {
-  const usage = "dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT --duplicate-of <ledger-id> [--yes]";
+  const usage = "dataops reconcile void-ledger <ledger-id> --period YYYY-MM --reason TEXT (--duplicate-of <ledger-id> | --owner-decision) [--yes]";
   const transactionId = positional(args, 0, usage).replace(/^ledger:/, "");
   const period = periodOr(args);
   const duplicateOf = optionalString(args, "duplicateOf")?.replace(/^ledger:/, "");
   const reason = optionalString(args, "reason");
-  if (!duplicateOf) throw new UsageError("--duplicate-of is required");
+  const ownerDecision = args.ownerDecision === true;
+  if (ownerDecision === Boolean(duplicateOf) || (args.ownerDecision !== undefined && !ownerDecision))
+    throw new UsageError("Choose exactly one of --duplicate-of or --owner-decision.");
   if (!reason) throw new UsageError("--reason is required");
-  const result = await monthPost(args, period, "void-ledger", { transactionId, reason, duplicateOf, confirm: Boolean(args.yes) });
+  const result = await monthPost(args, period, "void-ledger", {
+    transactionId, reason, ...(ownerDecision ? { ownerDecision } : { duplicateOf }), confirm: args.yes === true,
+  });
   if (!args.json) io.print(`${result.voided ? "Voided" : "Dry run"} ledger row ${transactionId}${result.mode === "already-voided" ? " (already voided)" : ""}${result.mode === "dry-run" ? "; re-run with --yes to confirm" : "."}`);
   return result;
 }

@@ -741,7 +741,7 @@ export async function handleBookkeepingTransactionRoutes(
   if (match) {
     if (method === "GET" && !match[1])
       return json(200, {
-        items: (await listTransactions(client)).map(bookkeepingTransactionView),
+        items: (await listTransactions(client, false, event.queryStringParameters?.includeVoided === "true")).map(bookkeepingTransactionView),
       });
     if (method === "GET" && match[1]) {
       const item = await getBookkeepingItem(client, "bookkeeping", match[1]);
@@ -750,7 +750,7 @@ export async function handleBookkeepingTransactionRoutes(
       return json(200, bookkeepingTransactionView(sponsorDealId ? { ...item, sponsorDealId } : item));
     }
     if (method === "DELETE" && match[1]) {
-      return json(405, { error: "Ledger rows are retained. Use the reconciliation void-ledger action with a period, reason, duplicate row, and confirmation." });
+      return json(405, { error: "Ledger rows are retained. Use the reconciliation void-ledger action with a period, reason, duplicate row or zero-invoice owner decision, and confirmation." });
     }
     if ((method === "POST" && !match[1]) || (method === "PUT" && match[1])) {
       const body = parse(event.body || null);

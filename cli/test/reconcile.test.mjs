@@ -873,3 +873,13 @@ test("package requires an explicit month and refuses a different reportPeriod be
     await assert.rejects(() => commands.package({ _: ["2031-07"], draft: true, json: true }, {}), /does not match selected report month 2031-07/);
   });
 });
+
+test("owner void is explicit, mutually exclusive with duplicates, and defaults to preview", async () => {
+  const base = { ...args, _: ["row"], period: "2026-10", reason: "Owner exclusion", ownerDecision: true };
+  await assert.rejects(() => voidLedger({ ...base, duplicateOf: "other" }, {}), /exactly one/);
+  await assert.rejects(() => voidLedger({ ...base, reason: undefined }, {}), /reason/);
+  await withFakePortal([["/reconcile/months/2026-10/void-ledger", request => {
+    assert.deepEqual(JSON.parse(request.options.body), { transactionId: "row", ownerDecision: true, reason: base.reason, confirm: false });
+    return { mode: "dry-run" };
+  }]], async () => { await voidLedger(base, { print() {} }); });
+});

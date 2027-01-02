@@ -284,7 +284,10 @@ async function handleMonthRoutes(
     case "void-ledger": {
       await financeActor(client, actor.id, true);
       return json(200, await voidLedgerRow(client, period, actor.id, id("transactionId"), {
-        reason: String(body.reason || ""), duplicateOf: id("duplicateOf"), confirm: body.confirm === true,
+        reason: typeof body.reason === "string" ? body.reason : "",
+        ownerDecision: body.ownerDecision === true,
+        duplicateOf: body.ownerDecision === true && body.duplicateOf === undefined ? undefined : id("duplicateOf"),
+        confirm: body.confirm === true,
       }));
     }
     case "correct-eur-components": {

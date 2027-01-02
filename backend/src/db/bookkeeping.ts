@@ -630,6 +630,7 @@ export async function listBookkeepingItems(
 export async function listTransactions(
   client: DynamoDBDocumentClient,
   consistentRead = false,
+  includeVoided = false,
 ): Promise<BookkeepingItem[]> {
   const transactions: BookkeepingItem[] = [];
   const claims = new Map<string, string>();
@@ -670,7 +671,7 @@ export async function listTransactions(
     }
   }));
   return withAudit
-    .filter((item) => item.voidStatus !== "voided")
+    .filter((item) => includeVoided || item.voidStatus !== "voided")
     .map((item) => (claims.has(item.id) ? { ...item, sponsorDealId: claims.get(item.id) } : item))
     .sort((a, b) =>
       String(b.transactionDate || b.createdAt).localeCompare(String(a.transactionDate || a.createdAt)),

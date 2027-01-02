@@ -869,3 +869,14 @@ test("reports lists the existing monthly snapshots, newest month first", async (
   assert.equal(await run(["bookkeeping", "reports", "--json"], jsonIo), 0);
   assert.deepEqual(jsonIo.json(), payload);
 });
+
+test("ledger search shows void status and reason while the active list excludes voids", async () => {
+  fakePortal({ "GET /api/bookkeeping/transactions": ({ query }) => ({ items: query.includeVoided === "true"
+    ? [{ id: "zero", counterparty: "Example", transactionDate: "2043-02-01", voidStatus: "voided", voidReason: "Owner exclusion" }] : [] }) });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "list", "--month", "2043-02", "--search", "Example"], io), 0);
+  assert.match(io.text(), /\[voided\] Owner exclusion/);
+  const active = captureIo();
+  assert.equal(await run(["bookkeeping", "list", "--month", "2043-02"], active), 0);
+  assert.match(active.text(), /0 rows/);
+});

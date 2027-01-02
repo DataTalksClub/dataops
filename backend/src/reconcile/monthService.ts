@@ -1072,24 +1072,28 @@ export type VoidLedgerRowResult = {
   mode: "dry-run" | "voided" | "already-voided";
   voided: boolean;
   row: LedgerRow;
-  duplicateOf: string;
+  duplicateOf?: string;
+  ownerDecision?: true;
   reason: string;
   holds: string[];
 };
 
-/** Void one verified duplicate row without deleting it or its evidence links. */
+/** Void one verified duplicate or an owner-excluded zero invoice without deleting it or its evidence links. */
 export async function voidLedgerRow(
   client: DynamoDBDocumentClient,
   period: string,
   by: string,
   transactionId: string,
-  input: { reason: string; duplicateOf: string; confirm: boolean },
+  input: { reason: string; duplicateOf?: string; ownerDecision?: boolean; confirm: boolean },
 ): Promise<VoidLedgerRowResult> {
   const duplicateOf = String(input.duplicateOf || "").replace(/^ledger:/, "");
   const reason = input.reason.trim();
   if (!reason) throw badRequest("reason is required");
   if (reason.length > 500) throw badRequest("reason must be 500 characters or fewer");
-  if (!duplicateOf) throw badRequest("duplicateOf is required");
+  const ownerDecision = input.ownerDecision === true;
+  if (ownerDecision && input.duplicateOf !== undefined) throw badRequest("Choose either ownerDecision or duplicateOf");
+  if (!ownerDecision && !duplicateOf) throw badRequest("duplicateOf is required");
+  const basis = ownerDecision ? { ownerDecision: true as const } : { duplicateOf };
   const month = await getMonth(client, period);
   const raw = await getBookkeepingItem(client, "bookkeeping", transactionId);
   if (!raw) throw notFound(`Ledger row ${transactionId} not found`);
@@ -1102,21 +1106,35 @@ export async function voidLedgerRow(
   const row = data.ledger.find((candidate) => candidate.id === transactionId)
     || ledgerRowsFrom([raw], links).find((candidate) => candidate.id === transactionId);
   if (!row) throw notFound(`Ledger row ${transactionId} has no usable transaction date or amount`);
-  const otherRaw = await getBookkeepingItem(client, "bookkeeping", duplicateOf);
-  if (!otherRaw || otherRaw.voidStatus === "voided") throw notFound(`Active duplicate-of ledger row ${duplicateOf} not found`);
-  const other = data.ledger.find((candidate) => candidate.id === duplicateOf);
-  if (!other) throw notFound(`Active duplicate-of ledger row ${duplicateOf} not found`);
-  const mismatch = duplicateMismatch(row, other, period);
-  if (mismatch) throw badRequest(mismatch);
+  let related: { id: string; updatedAt: string } | undefined;
+  if (ownerDecision) {
+    const zero = (value: unknown) => (typeof value === "number" || typeof value === "string") && /^0(?:\.0+)?$/.test(String(value));
+    const components = [raw.amountEur, raw.grossAmountEur, raw.netAmount, raw.netAmountEur, raw.vatAmount, raw.vatAmountEur];
+    if (raw.sourceType !== "invoice" || !raw.invoiceId || !zero(raw.amount)
+        || components.some(value => value != null && !zero(value))) {
+      throw badRequest("Owner decision requires a zero-value invoice ledger row");
+    }
+  } else {
+    const otherRaw = await getBookkeepingItem(client, "bookkeeping", duplicateOf);
+    if (!otherRaw || otherRaw.voidStatus === "voided") throw notFound(`Active duplicate-of ledger row ${duplicateOf} not found`);
+    const other = data.ledger.find((candidate) => candidate.id === duplicateOf);
+    if (!other) throw notFound(`Active duplicate-of ledger row ${duplicateOf} not found`);
+    const mismatch = duplicateMismatch(row, other, period);
+    if (mismatch) throw badRequest(mismatch);
+    related = { id: duplicateOf, updatedAt: String(otherRaw.updatedAt) };
+  }
+  const sameBasis = (item: Record<string, unknown>) => ownerDecision
+    ? item.voidOwnerDecision === true && !item.voidDuplicateOf
+    : item.voidDuplicateOf === duplicateOf && !item.voidOwnerDecision;
 
   if (raw.voidStatus === "voided") {
-    if (raw.voidDuplicateOf !== duplicateOf)
-      throw conflict(`Ledger row ${transactionId} is already voided against a different duplicate`);
+    if (!sameBasis(raw))
+      throw conflict(`Ledger row ${transactionId} is already voided on a different basis`);
     const eventId = String(raw.voidEventId || `${transactionId}:voided:${raw.voidedAt}`);
-    await ensureLedgerMonthAudit(client, period, String(raw.voidedBy || by), "void-ledger", eventId, {
-      transactionId, reason: String(raw.voidReason || reason), duplicateOf, voidedAt: raw.voidedAt, row,
+    if (input.confirm) await ensureLedgerMonthAudit(client, period, String(raw.voidedBy || by), "void-ledger", eventId, {
+      transactionId, reason: String(raw.voidReason || reason), ...basis, voidedAt: raw.voidedAt, row,
     });
-    return { mode: "already-voided", voided: true, row, duplicateOf, reason: String(raw.voidReason || reason), holds: [] };
+    return { mode: "already-voided", voided: true, row, ...basis, reason: String(raw.voidReason || reason), holds: [] };
   }
   if (raw.voidStatus !== undefined && raw.voidStatus !== "restored")
     throw conflict(`Ledger row ${transactionId} has an unknown void state`);
@@ -1133,33 +1151,32 @@ export async function voidLedgerRow(
   if (decisions.proofs[transactionId]) holds.push("a payment proof");
   if (decisions.exceptions[`ledger:${transactionId}`]) holds.push("a recorded exception");
   if (row.invoiceNumber) holds.push(`invoice ${row.invoiceNumber}`);
-  const preview: VoidLedgerRowResult = { mode: input.confirm ? "voided" : "dry-run", voided: false, row, duplicateOf, reason, holds };
+  const preview: VoidLedgerRowResult = { mode: input.confirm ? "voided" : "dry-run", voided: false, row, ...basis, reason, holds };
   if (!input.confirm) return preview;
 
   const at = new Date().toISOString();
   const eventId = `${transactionId}:voided:${at}`;
   const audit = [...(Array.isArray(raw.audit) ? raw.audit : []), {
-    action: "ledger-voided", actor: by, at, eventId, period, reason, duplicateOf,
+    action: "ledger-voided", actor: by, at, eventId, period, reason, ...basis,
   }].slice(-100);
   try {
     await updateBookkeepingTransaction(client, transactionId, String(raw.updatedAt), {
       voidStatus: "voided", voidedAt: at, voidedBy: by, voidReason: reason,
-      voidDuplicateOf: duplicateOf, voidEventId: eventId, audit,
-    }, "active", { id: duplicateOf, updatedAt: String(otherRaw.updatedAt) });
+      voidDuplicateOf: basis.duplicateOf, voidOwnerDecision: basis.ownerDecision, voidEventId: eventId, audit,
+    }, "active", related, [buildOpenMonthLogTransactItem(month, by, "void-ledger", {
+      transactionId, reason, ...basis, voidedAt: at, row, holds, eventId,
+    }, at)]);
   } catch (error) {
     const current = await getBookkeepingItem(client, "bookkeeping", transactionId);
-    if (current?.voidStatus === "voided" && current.voidDuplicateOf === duplicateOf) {
+    if (current?.voidStatus === "voided" && sameBasis(current)) {
       await ensureLedgerMonthAudit(client, period, String(current.voidedBy || by), "void-ledger", String(current.voidEventId), {
-        transactionId, reason: String(current.voidReason || reason), duplicateOf, voidedAt: current.voidedAt, row,
+        transactionId, reason: String(current.voidReason || reason), ...basis, voidedAt: current.voidedAt, row,
       });
-      return { mode: "already-voided", voided: true, row, duplicateOf, reason: String(current.voidReason || reason), holds: [] };
+      return { mode: "already-voided", voided: true, row, ...basis, reason: String(current.voidReason || reason), holds: [] };
     }
     if (error instanceof BookkeepingItemLockedError) throw conflict(`Ledger row ${transactionId} is claimed or changed; read it again`);
     throw error;
   }
-  await ensureLedgerMonthAudit(client, period, by, "void-ledger", eventId, {
-    transactionId, reason, duplicateOf, voidedAt: at, row, holds,
-  });
   return { ...preview, mode: "voided", voided: true };
 }
 
@@ -1167,11 +1184,12 @@ export type RestoreLedgerRowResult = {
   mode: "dry-run" | "restored" | "already-restored";
   restored: boolean;
   row: LedgerRow;
-  duplicateOf: string;
+  duplicateOf?: string;
+  ownerDecision?: true;
   reason: string;
 };
 
-/** Restore a previously voided duplicate after checking its surviving twin. */
+/** Restore a void, requiring the surviving twin for duplicate voids. */
 export async function restoreLedgerRow(
   client: DynamoDBDocumentClient,
   period: string,
@@ -1190,52 +1208,57 @@ export async function restoreLedgerRow(
   const links = await listBookkeepingItems(client, "link");
   const row = ledgerRowsFrom([raw], links).find((candidate) => candidate.id === transactionId);
   if (!row) throw notFound(`Ledger row ${transactionId} has no usable transaction date or amount`);
+  const duplicateOf = String(raw.voidDuplicateOf || "");
+  const basis = raw.voidOwnerDecision === true && !duplicateOf ? { ownerDecision: true as const } : { duplicateOf };
   if (raw.voidStatus === "restored") {
     const eventId = String(raw.restoreEventId || `${transactionId}:restored:${raw.restoredAt}`);
-    await ensureLedgerMonthAudit(client, period, String(raw.restoredBy || by), "restore-ledger", eventId, {
-      transactionId, reason: String(raw.restoreReason || reason), duplicateOf: raw.voidDuplicateOf,
+    if (input.confirm) await ensureLedgerMonthAudit(client, period, String(raw.restoredBy || by), "restore-ledger", eventId, {
+      transactionId, reason: String(raw.restoreReason || reason), ...basis,
       restoredAt: raw.restoredAt, voidedAt: raw.voidedAt, row,
     });
-    return { mode: "already-restored", restored: true, row, duplicateOf: String(raw.voidDuplicateOf || ""), reason: String(raw.restoreReason || reason) };
+    return { mode: "already-restored", restored: true, row, ...basis, reason: String(raw.restoreReason || reason) };
   }
   if (raw.voidStatus !== "voided") throw conflict(`Ledger row ${transactionId} is not voided`);
-  const duplicateOf = String(raw.voidDuplicateOf || "");
-  const data = await snapshot(client);
-  const otherRaw = await getBookkeepingItem(client, "bookkeeping", duplicateOf);
-  if (!otherRaw || otherRaw.voidStatus === "voided") throw conflict(`Cannot restore ${transactionId}: active duplicate-of row ${duplicateOf} is missing`);
-  const other = data.ledger.find((candidate) => candidate.id === duplicateOf);
-  if (!other) throw conflict(`Cannot restore ${transactionId}: active duplicate-of row ${duplicateOf} is missing`);
-  const mismatch = duplicateMismatch(row, other, period);
-  if (mismatch) throw conflict(`Cannot restore ${transactionId}: ${mismatch}`);
+  let related: { id: string; updatedAt: string } | undefined;
+  if (!basis.ownerDecision) {
+    if (!duplicateOf) throw conflict("Missing duplicate reference");
+    const data = await snapshot(client);
+    const otherRaw = await getBookkeepingItem(client, "bookkeeping", duplicateOf);
+    if (!otherRaw || otherRaw.voidStatus === "voided") throw conflict(`Cannot restore ${transactionId}: active duplicate-of row ${duplicateOf} is missing`);
+    const other = data.ledger.find((candidate) => candidate.id === duplicateOf);
+    if (!other) throw conflict(`Cannot restore ${transactionId}: active duplicate-of row ${duplicateOf} is missing`);
+    const mismatch = duplicateMismatch(row, other, period);
+    if (mismatch) throw conflict(`Cannot restore ${transactionId}: ${mismatch}`);
+    related = { id: duplicateOf, updatedAt: String(otherRaw.updatedAt) };
+  }
   if (month.state === "closed") throw new MonthClosedError(period);
 
-  const preview: RestoreLedgerRowResult = { mode: input.confirm ? "restored" : "dry-run", restored: false, row, duplicateOf, reason };
+  const preview: RestoreLedgerRowResult = { mode: input.confirm ? "restored" : "dry-run", restored: false, row, ...basis, reason };
   if (!input.confirm) return preview;
   const at = new Date().toISOString();
   const eventId = `${transactionId}:restored:${at}`;
   const audit = [...(Array.isArray(raw.audit) ? raw.audit : []), {
-    action: "ledger-restored", actor: by, at, eventId, period, reason, duplicateOf,
+    action: "ledger-restored", actor: by, at, eventId, period, reason, ...basis,
   }].slice(-100);
   try {
     await updateBookkeepingTransaction(client, transactionId, String(raw.updatedAt), {
       voidStatus: "restored", restoredAt: at, restoredBy: by, restoreReason: reason,
       restoreEventId: eventId, audit,
-    }, "voided", { id: duplicateOf, updatedAt: String(otherRaw.updatedAt) });
+    }, "voided", related, [buildOpenMonthLogTransactItem(month, by, "restore-ledger", {
+      transactionId, reason, ...basis, restoredAt: at, voidedAt: raw.voidedAt, row, eventId,
+    }, at)]);
   } catch (error) {
     const current = await getBookkeepingItem(client, "bookkeeping", transactionId);
     if (current?.voidStatus === "restored") {
       await ensureLedgerMonthAudit(client, period, String(current.restoredBy || by), "restore-ledger", String(current.restoreEventId), {
-        transactionId, reason: String(current.restoreReason || reason), duplicateOf: current.voidDuplicateOf,
+        transactionId, reason: String(current.restoreReason || reason), ...basis,
         restoredAt: current.restoredAt, voidedAt: current.voidedAt, row,
       });
-      return { mode: "already-restored", restored: true, row, duplicateOf, reason: String(current.restoreReason || reason) };
+      return { mode: "already-restored", restored: true, row, ...basis, reason: String(current.restoreReason || reason) };
     }
     if (error instanceof BookkeepingItemLockedError) throw conflict(`Ledger row ${transactionId} is claimed or changed; read it again`);
     throw error;
   }
-  await ensureLedgerMonthAudit(client, period, by, "restore-ledger", eventId, {
-    transactionId, reason, duplicateOf, restoredAt: at, voidedAt: raw.voidedAt, row,
-  });
   return { ...preview, mode: "restored", restored: true };
 }
 
