@@ -10,6 +10,7 @@ import {
   internalTransferLegs,
   pairAll,
   tableCsv,
+  withInvoiceCandidates,
   type BankTx,
   type ClassificationRule,
   type LedgerRow,
@@ -31,6 +32,71 @@ const RULES: ClassificationRule[] = [
 ];
 const table = (bankRows: BankTx[], ledgerRows: LedgerRow[], decisions = none(), rules = RULES) =>
   buildMonthTable({ period: '2026-10', bank: bankRows, ledger: ledgerRows, decisions, rules });
+
+describe('pairing order', () => {
+  it('keeps stable day traversal for collating-equal ledger ids and excludes weaker bank rivals', () => {
+    const later = ledger('same-e\u0301', { date: '2026-10-06', counterparty: 'Synthetic Later' });
+    const earlier = ledger('same-é', { date: '2026-10-04', counterparty: 'Synthetic Earlier' });
+    const result = pairAll([bank('b')], [later, ledger('z'), earlier, ledger('weaker', { amount: '-9.00' })], none(), DEFAULT_TOLERANCES);
+    assert.deepEqual([...result.pairs], []);
+    assert.deepEqual([...result.ambiguous], [['b', [
+      { transactionId: earlier.id, score: 10 },
+      { transactionId: later.id, score: 10 },
+      { transactionId: 'z', score: 10 },
+    ]]]);
+    assert.deepEqual([...result.ambiguousLedger], []);
+  });
+
+  it('orders ledger rivals by bank key and omits the lower score', () => {
+    const result = pairAll([
+      bank('z', { accountId: 'z' }),
+      bank('low', { date: '2026-10-08' }),
+      bank('a', { accountId: 'a' }),
+    ], [ledger('l')], none(), DEFAULT_TOLERANCES);
+    assert.deepEqual([...result.pairs], []);
+    assert.deepEqual([...result.ambiguous], []);
+    assert.deepEqual([...result.ambiguousLedger], [['l', [
+      { bankKey: 'a', score: 10 }, { bankKey: 'z', score: 10 },
+    ]]]);
+  });
+
+  it('pairs twins in sort order and recomputes the tie when the first ledger row is consumed', () => {
+    const first = ledger('a');
+    const result = pairAll([bank('z'), bank('a')], [
+      ledger('c', { counterparty: 'Synthetic Variant' }), ledger('b'), first,
+    ], none(), DEFAULT_TOLERANCES);
+    assert.deepEqual([...result.pairs], [['a', { ledger: first, basis: 'exact', confidence: 'exact' }]]);
+    assert.deepEqual([...result.ambiguous], [['z', [
+      { transactionId: 'b', score: 10 }, { transactionId: 'c', score: 10 },
+    ]]]);
+    assert.deepEqual([...result.ambiguousLedger], []);
+  });
+
+  it('selects the first open transfer credit in date and key order', () => {
+    const credit = (key: string, date: string) => bank(key, { date, amount: '10.004', wallet: 'savings' });
+    const result = internalTransferLegs([
+      credit('later', '2026-10-05'),
+      credit('z', '2026-10-04'),
+      bank('out-b'),
+      credit('a', '2026-10-04'),
+      bank('out-a'),
+    ], DEFAULT_TOLERANCES);
+    assert.deepEqual([...result], [['out-a', 'a'], ['a', 'out-a'], ['out-b', 'z'], ['z', 'out-b']]);
+  });
+
+  it('deduplicates received invoices against earlier projected invoices with a matching EUR amount and vendor', () => {
+    const result = withInvoiceCandidates([], {
+      issuedInvoices: [
+        { id: 'foreign', date: '2026-10-01', amount: '12', amountEur: '10', currency: 'USD', counterparty: 'Synthetic Vendor' },
+      ],
+      receivedInvoiceDocuments: [
+        { id: 'duplicate', date: '2026-10-11', amount: '10', currency: 'EUR', counterparty: 'Synthetic Vendor', direction: 'income' },
+        { id: 'other', date: '2026-10-11', amount: '10', currency: 'EUR', counterparty: 'Example Shop', direction: 'income' },
+      ],
+    });
+    assert.deepEqual(result.map((row) => row.id), ['foreign', 'other']);
+  });
+});
 
 describe('month reconciliation', () => {
   it('pairs exact amounts with documents as matched and flags each missing side', () => {

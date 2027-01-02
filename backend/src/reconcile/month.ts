@@ -287,7 +287,6 @@ const isTaxRow = (row: MonthRow) => TAX_KINDS.has(row.exception?.kind || row.cla
 const amountNumber = (value: string | undefined) => Number(value || 0);
 const cents = (value: number) => Math.round(value * 100) / 100;
 const dayOf = (value: string) => Date.parse(`${value.slice(0, 10)}T00:00:00Z`);
-const daysApart = (left: string, right: string) => Math.abs(dayOf(left) - dayOf(right)) / DAY;
 
 const STOP_WORDS = new Set(["the", "and", "gmbh", "inc", "ltd", "llc", "bv", "oü", "ou", "payment", "from", "to", "transfer", "card", "sepa", "ag", "co", "com", "www", "eur", "usd"]);
 export function textTokens(...values: Array<string | undefined>): Set<string> {
@@ -359,29 +358,42 @@ export function amountFit(bank: BankTx, ledger: LedgerRow, tolerances: Reconcile
   return { basis: "unknown", score: 0 };
 }
 
-type Edge = { bank: BankTx; ledger: LedgerRow; score: number; fit: AmountFit; textHit: boolean };
+type Edge = { bank: BankTx; ledger: LedgerRow; score: number; fit: AmountFit; textHit: boolean; lag: number };
+type PreparedLedger = {
+  row: LedgerRow;
+  sign: number;
+  tokens: Set<string>;
+  vendor: string;
+  invoice: string;
+};
 
-function scoreEdge(bank: BankTx, ledger: LedgerRow, tolerances: ReconcileTolerances, fx?: FxLookup): Edge | null {
-  const lag = daysApart(bank.date, ledger.date);
-  if (lag > tolerances.dateLagDays) return null;
-  const bankText = textTokens(bank.counterparty, bank.reference);
-  const ledgerText = textTokens(ledger.counterparty, ledger.description);
-  const bankVendor = normalizedAutoMatchVendor(bank.counterparty);
-  const shared = [...bankText].some((token) => ledgerText.has(token)) || (bankVendor !== "" && bankVendor === normalizedAutoMatchVendor(ledger.counterparty));
-  const invoice = digitsOnly(ledger.invoiceNumber);
-  const invoiceHit = invoice.length >= 4 && digitsOnly(`${bank.reference} ${bank.counterparty}`).includes(invoice);
+function sharesToken(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  for (const token of left) if (right.has(token)) return true;
+  return false;
+}
+
+function scoreEdge(
+  bank: BankTx,
+  bankText: { tokens: Set<string>; vendor: string; digits: string },
+  { row: ledger, tokens, vendor, invoice }: PreparedLedger,
+  lag: number,
+  tolerances: ReconcileTolerances,
+  fx?: FxLookup,
+): Edge | null {
+  const shared = (bankText.vendor !== "" && bankText.vendor === vendor) || sharesToken(bankText.tokens, tokens);
+  const invoiceHit = invoice.length >= 4 && bankText.digits.includes(invoice);
   const textHit = shared || invoiceHit;
   const fit = amountFit(bank, ledger, tolerances, textHit && lag <= 3, fx);
   if (!fit) return null;
   if (fit.basis === "unknown" && !textHit) return null;
   const dateScore = lag <= 1 ? 2 : lag <= 3 ? 1 : 0;
-  return { bank, ledger, fit, textHit, score: fit.score + dateScore + (invoiceHit ? 3 : shared ? 2 : 0) };
+  return { bank, ledger, fit, textHit, lag, score: fit.score + dateScore + (invoiceHit ? 3 : shared ? 2 : 0) };
 }
 
 function confidenceOf(edge: Edge): "exact" | "strong" | "proposed" {
   if (edge.fit.basis === "unknown") return "proposed";
-  if (edge.fit.score >= 5 && edge.textHit && daysApart(edge.bank.date, edge.ledger.date) <= 3) return "exact";
-  if (edge.fit.score >= 4 && (edge.textHit || daysApart(edge.bank.date, edge.ledger.date) <= 3)) return "strong";
+  if (edge.fit.score >= 5 && edge.textHit && edge.lag <= 3) return "exact";
+  if (edge.fit.score >= 4 && (edge.textHit || edge.lag <= 3)) return "strong";
   return "proposed";
 }
 
@@ -407,26 +419,31 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
   const existingIds = new Set(out.map((row) => row.id));
   const existingDocIds = new Set(out.flatMap((row) => row.documents.flatMap((doc) => [doc.id, ...(doc.invoiceId ? [doc.invoiceId] : [])])));
   const existingInvoiceNumbers = new Set(out.map((row) => String(row.invoiceNumber || "").trim()).filter(Boolean));
+  const prepare = (row: LedgerRow) => ({
+    row, day: dayOf(row.date) / DAY, amount: amountNumber(row.amount), eur: amountNumber(row.amountEur),
+  });
+  const searchable = out.map(prepare);
+  const append = (row: LedgerRow) => {
+    out.push(row);
+    searchable.push(prepare(row));
+  };
 
   const matchesExistingLedger = (date: string, signedAmount: string, currency: string, counterparty: string, invoiceNumber?: string, amountEur?: string) => {
     const cleanInvoice = String(invoiceNumber || "").trim();
     if (cleanInvoice && existingInvoiceNumbers.has(cleanInvoice)) return true;
     const targetAmount = amountNumber(signedAmount);
     const targetEur = amountEur !== undefined ? amountNumber(amountEur) : undefined;
+    const targetDay = dayOf(date) / DAY;
     const vendor = normalizedAutoMatchVendor(counterparty);
     const tokens = textTokens(counterparty);
-    return out.some((row) => {
-      if (!Number.isFinite(dayOf(row.date)) || daysApart(row.date, date) > tolerances.dateLagDays) return false;
-      const rowAmount = amountNumber(row.amount);
-      if (Math.sign(rowAmount) !== Math.sign(targetAmount)) return false;
-      const rowVendor = normalizedAutoMatchVendor(row.counterparty);
-      const sameVendor = (vendor !== "" && vendor === rowVendor)
-        || [...textTokens(row.counterparty, row.description)].some((token) => tokens.has(token));
-      if (!sameVendor) return false;
-      if (row.currency === currency && Math.abs(rowAmount - targetAmount) < 0.005) return true;
-      if (targetEur !== undefined && row.currency === "EUR" && Math.abs(rowAmount - targetEur) < 0.005) return true;
-      if (row.amountEur !== undefined && currency === "EUR" && Math.abs(amountNumber(row.amountEur) - targetAmount) < 0.005) return true;
-      return false;
+    return searchable.some(({ row, day, amount, eur }) => {
+      if (!Number.isFinite(day) || Math.abs(day - targetDay) > tolerances.dateLagDays) return false;
+      if (Math.sign(amount) !== Math.sign(targetAmount)) return false;
+      const amountsMatch = (row.currency === currency && Math.abs(amount - targetAmount) < 0.005)
+        || (targetEur !== undefined && row.currency === "EUR" && Math.abs(amount - targetEur) < 0.005)
+        || (row.amountEur !== undefined && currency === "EUR" && Math.abs(eur - targetAmount) < 0.005);
+      return amountsMatch && ((vendor !== "" && vendor === normalizedAutoMatchVendor(row.counterparty))
+        || sharesToken(tokens, textTokens(row.counterparty, row.description)));
     });
   };
 
@@ -443,7 +460,7 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
     const signedAmountEur = rawEur > 0 ? rawEur.toFixed(2) : undefined;
     if (matchesExistingLedger(date, signedAmount, currency, counterparty, item.invoiceNumber, signedAmountEur)) continue;
     const documents = item.documents?.length ? item.documents : [{ id: item.id }];
-    out.push({
+    append({
       id: item.id,
       date,
       amount: signedAmount,
@@ -479,7 +496,7 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
     const documents = item.documents?.length
       ? item.documents
       : [{ id: item.documentId || item.id, ...(item.invoiceId ? { invoiceId: item.invoiceId } : {}) }];
-    out.push({
+    append({
       id: item.id,
       date,
       amount: signedAmount,
@@ -541,47 +558,72 @@ function pairRows(
   const rejected = new Set(decisions.rejected);
   const edges: Edge[] = [];
   // Bucket ledger rows by day so each bank row only scores rows inside the lag window.
-  const byDay = new Map<number, LedgerRow[]>();
+  const byDay = new Map<number, PreparedLedger[]>();
   for (const row of ledger) {
-    if (row.needsReview || usedLedger.has(row.id) || !Number.isFinite(dayOf(row.date))) continue;
     const day = dayOf(row.date) / DAY;
-    byDay.set(day, [...(byDay.get(day) || []), row]);
+    if (row.needsReview || usedLedger.has(row.id) || !Number.isFinite(day)) continue;
+    let rows = byDay.get(day);
+    if (!rows) byDay.set(day, rows = []);
+    rows.push({
+      row, sign: Math.sign(amountNumber(row.amount)), tokens: textTokens(row.counterparty, row.description),
+      vendor: normalizedAutoMatchVendor(row.counterparty), invoice: digitsOnly(row.invoiceNumber),
+    });
   }
   for (const bankRow of bank) {
-    if (pairs.has(bankRow.key) || legs.has(bankRow.key) || !Number.isFinite(dayOf(bankRow.date))) continue;
     const day = dayOf(bankRow.date) / DAY;
+    if (pairs.has(bankRow.key) || legs.has(bankRow.key) || !Number.isFinite(day)) continue;
+    const sign = Math.sign(amountNumber(bankRow.amount));
+    const bankText = {
+      tokens: textTokens(bankRow.counterparty, bankRow.reference),
+      vendor: normalizedAutoMatchVendor(bankRow.counterparty),
+      digits: digitsOnly(`${bankRow.reference} ${bankRow.counterparty}`),
+    };
     for (let offset = -tolerances.dateLagDays; offset <= tolerances.dateLagDays; offset++) {
-      for (const row of byDay.get(day + offset) || []) {
-        if (rejected.has(`${bankRow.key}|${row.id}`)) continue;
-        const edge = scoreEdge(bankRow, row, tolerances, fx);
+      const ledgerDay = day + offset;
+      const lag = Math.abs(day - ledgerDay);
+      const rows = byDay.get(ledgerDay);
+      if (!rows || lag > tolerances.dateLagDays) continue;
+      for (const row of rows) {
+        if (sign !== row.sign || (rejected.size && rejected.has(`${bankRow.key}|${row.row.id}`))) continue;
+        const edge = scoreEdge(bankRow, bankText, row, lag, tolerances, fx);
         if (edge) edges.push(edge);
       }
     }
   }
+  edges.sort((left, right) => right.score - left.score || left.bank.key.localeCompare(right.bank.key) || left.ledger.id.localeCompare(right.ledger.id));
+  // Subsets of the stable global sort are already in the same order as independently sorted rivals.
   const byBank = new Map<string, Edge[]>(), byLedger = new Map<string, Edge[]>();
   for (const edge of edges) {
-    byBank.set(edge.bank.key, [...(byBank.get(edge.bank.key) || []), edge]);
-    byLedger.set(edge.ledger.id, [...(byLedger.get(edge.ledger.id) || []), edge]);
+    let bankEdges = byBank.get(edge.bank.key);
+    if (!bankEdges) byBank.set(edge.bank.key, bankEdges = []);
+    bankEdges.push(edge);
+    let ledgerEdges = byLedger.get(edge.ledger.id);
+    if (!ledgerEdges) byLedger.set(edge.ledger.id, ledgerEdges = []);
+    ledgerEdges.push(edge);
   }
-  const sortEdges = (list: Edge[]) => list.sort((left, right) => right.score - left.score || left.bank.key.localeCompare(right.bank.key) || left.ledger.id.localeCompare(right.ledger.id));
-  sortEdges(edges);
   const open = (edge: Edge) => !pairs.has(edge.bank.key) && !usedLedger.has(edge.ledger.id);
+  const bestOpen = (rivals: Edge[]): Edge[] => {
+    const best: Edge[] = [];
+    for (const rival of rivals) {
+      if (best.length && rival.score < best[0].score) break;
+      if (open(rival)) best.push(rival);
+    }
+    return best;
+  };
   // Two candidates that are the same payment twice (same amount, date, text) are interchangeable, not ambiguous.
   const twins = (left: Edge, right: Edge, side: "bank" | "ledger") => side === "bank"
     ? left.ledger.amount === right.ledger.amount && left.ledger.date === right.ledger.date && left.ledger.counterparty === right.ledger.counterparty
     : left.bank.amount === right.bank.amount && left.bank.date === right.bank.date && left.bank.accountId === right.bank.accountId && left.bank.currency === right.bank.currency;
   for (const edge of edges) {
     if (!open(edge) || ambiguous.has(edge.bank.key) || ambiguousLedger.has(edge.ledger.id)) continue;
-    const bankRivals = sortEdges((byBank.get(edge.bank.key) || []).filter(open));
-    const ledgerRivals = sortEdges((byLedger.get(edge.ledger.id) || []).filter(open));
-    const bankTie = bankRivals.length > 1 && bankRivals[1].score === bankRivals[0].score && !twins(bankRivals[0], bankRivals[1], "bank");
-    const ledgerTie = ledgerRivals.length > 1 && ledgerRivals[1].score === ledgerRivals[0].score && !twins(ledgerRivals[0], ledgerRivals[1], "ledger");
-    if (bankTie) {
-      ambiguous.set(edge.bank.key, bankRivals.filter((rival) => rival.score === bankRivals[0].score).map((rival) => ({ transactionId: rival.ledger.id, score: rival.score })));
+    const bankRivals = bestOpen(byBank.get(edge.bank.key)!);
+    if (bankRivals.length > 1 && !twins(bankRivals[0], bankRivals[1], "bank")) {
+      ambiguous.set(edge.bank.key, bankRivals.map((rival) => ({ transactionId: rival.ledger.id, score: rival.score })));
       continue;
     }
-    if (ledgerTie) {
-      ambiguousLedger.set(edge.ledger.id, ledgerRivals.filter((rival) => rival.score === ledgerRivals[0].score).map((rival) => ({ bankKey: rival.bank.key, score: rival.score })));
+    const ledgerRivals = bestOpen(byLedger.get(edge.ledger.id)!);
+    if (ledgerRivals.length > 1 && !twins(ledgerRivals[0], ledgerRivals[1], "ledger")) {
+      ambiguousLedger.set(edge.ledger.id, ledgerRivals.map((rival) => ({ bankKey: rival.bank.key, score: rival.score })));
       continue;
     }
     const basis: PairBasis = edge.fit.basis === "unknown" ? "proposed" : edge.fit.basis;
@@ -650,18 +692,28 @@ export function internalTransferLegs(bank: BankTx[], tolerances: ReconcileTolera
     if (other && !legs.has(other.key) && other.key !== row.key) { legs.set(row.key, other.key); legs.set(other.key, row.key); }
   }
   const sorted = [...bank].sort((left, right) => left.date.localeCompare(right.date) || left.key.localeCompare(right.key));
+  const credits = new Map<string, Array<{ row: BankTx; amount: number; day: number }>>();
   for (const row of sorted) {
-    if (legs.has(row.key) || amountNumber(row.amount) >= 0) continue;
+    const amount = amountNumber(row.amount);
+    if (!(amount > 0) || legs.has(row.key)) continue;
+    let rows = credits.get(row.currency);
+    if (!rows) credits.set(row.currency, rows = []);
+    rows.push({ row, amount, day: dayOf(row.date) / DAY });
+  }
+  const lag = Math.min(tolerances.dateLagDays, 3);
+  for (const row of sorted) {
+    const amount = amountNumber(row.amount);
+    const candidates = credits.get(row.currency);
+    if (legs.has(row.key) || !(amount < 0) || !candidates) continue;
     // Amount and date alone also fit a sponsor payment next to a salary; both legs must name the same holder.
     const names = textTokens(row.counterparty, row.reference);
-    const match = sorted.find((other) => !legs.has(other.key) && other.key !== row.key
-      && amountNumber(other.amount) > 0
-      && other.currency === row.currency
-      && Math.abs(amountNumber(other.amount) + amountNumber(row.amount)) < 0.005
+    const day = dayOf(row.date) / DAY;
+    const match = candidates.find(({ row: other, amount: credit, day: creditDay }) => Math.abs(credit + amount) < 0.005
+      && Math.abs(creditDay - day) <= lag
+      && !legs.has(other.key) && other.key !== row.key
       && (other.accountId !== row.accountId || (other.wallet || "") !== (row.wallet || ""))
-      && daysApart(other.date, row.date) <= Math.min(tolerances.dateLagDays, 3)
-      && [...textTokens(other.counterparty, other.reference)].some((token) => names.has(token)));
-    if (match) { legs.set(row.key, match.key); legs.set(match.key, row.key); }
+      && sharesToken(names, textTokens(other.counterparty, other.reference)));
+    if (match) { legs.set(row.key, match.row.key); legs.set(match.row.key, row.key); }
   }
   return legs;
 }
