@@ -32,9 +32,7 @@ import { openBookkeepingDialog } from "./bookkeeping-dialogs.js";
 import {
   createBookkeepingFinance,
   monthlyLedgerEntries,
-  ownerWithdrawalsMarkup,
 } from "./bookkeeping-vat.js";
-import { saveWithdrawalDestination } from "./bookkeeping-withdrawals.js";
 import { createBookkeepingReview, mountBookkeepingReviewActions, reviewBarMarkup } from "./bookkeeping-review.js";
 import { createOpenInvoices } from "./bookkeeping-unpaid-invoices.js";
 import { html } from "./shared.js";
@@ -292,20 +290,20 @@ export function createBookkeepingSurface(context) {
         getAllocationDocument: allocationDocument,
         vocab,
         financeEntriesById,
+        totalsForMonth: financeSummary.totalsForMonth,
         statementLinks,
         reviewOf: review.rowOf,
         e: escapeHtml,
       };
       // A month that cannot be exported yet says so above its rows.
       const reviewBar = reviewBarMarkup(review.stateFor(lens), escapeHtml);
-      const ownerSection = ownerWithdrawalsMarkup(sourceRows, lens, { ...ledgerOptions, monthView: reconciliationCache.get(lens) });
       if (!scoped.length) {
         const latest = [...entries].map((e) => String(e.transactionDate || "")).sort().pop();
         ledger.innerHTML = reviewBar + emptyLedgerMarkup({
           lensTitle: lens === "all" ? "any period" : /^\d{4}$/.test(lens) ? lens : monthLabel(lens),
           latest,
           e: escapeHtml,
-        }) + financeSummary.markup(escapeHtml, ownerSection) + unpaidSection;
+        }) + financeSummary.markup(escapeHtml) + unpaidSection;
         return;
       }
       ledger.innerHTML = reviewBar + ledgerTableMarkup({
@@ -314,7 +312,7 @@ export function createBookkeepingSurface(context) {
         // The period navigator already names a single month at the top of
         // the page; only a year or "all records" needs in-table month heads.
         hideGroupHead: /^\d{4}-\d{2}$/.test(lens),
-      }) + financeSummary.markup(escapeHtml, ownerSection) + unpaidSection;
+      }) + financeSummary.markup(escapeHtml) + unpaidSection;
     }
     const reconciliationPeriods = () => reconciliationPeriodsFor(lens, {
       entries, documents, today: String(todayIsoDate?.() || new Date().toISOString()),
@@ -615,8 +613,6 @@ export function createBookkeepingSurface(context) {
       openRecord(action.href);
     });
     ledger.addEventListener("change", (event) => {
-      const to = event.target.closest("[data-withdrawal-destination]");
-      if (to) return void safeAction(() => saveWithdrawalDestination(to, { request, workApiUrl, status, done: refreshReconciliation }), "Could not save");
       const select = event.target.closest("[data-inline-field]");
       if (!select) return;
       const { id, inlineField } = select.dataset;

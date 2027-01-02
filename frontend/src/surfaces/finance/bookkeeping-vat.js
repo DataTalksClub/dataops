@@ -1,6 +1,5 @@
 import { html } from "./shared.js";
 import { formatAmount, isOwnerWithdrawalReportExempt, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
-import { withdrawalsTableMarkup } from "./bookkeeping-withdrawals.js";
 
 // The backend names the tax (`taxType`) from the payment reference; `line`
 // is the coarser fallback for entries that carry no tax type.
@@ -21,10 +20,7 @@ function isTaxHealthEntry(entry) {
 }
 
 function isOwnerWithdrawalEntry(entry) {
-  return isOwnerWithdrawalReportExempt(entry)
-    || (entry?.reconciliationOnly === true
-      && entry.category === "Owner withdrawal"
-      && entry.reconciliationLabel === "Owner withdrawal");
+  return entry.line === "owner-pay" || isOwnerWithdrawalReportExempt(entry);
 }
 
 function isRefund(entry) {
@@ -69,32 +65,28 @@ function mandatoryKindMarkup(entry, escapeHtml) {
 // health-insurance rows leave the ordinary ledger on the first render — the
 // finance summary only refines bank-only statement projections.
 export function monthlyLedgerEntries(entries, lens, financeEntriesById) {
-  if (!/^\d{4}-\d{2}$/.test(lens)) return entries;
-  return entries.filter((entry) => {
-    if (entry.pendingInvoiceDraft) return true;
-    if (monthOf(entry) === lens && isTaxHealthEntry(entry)) return false;
-    const mandatory = financeEntriesById.get(String(entry.id));
-    const taxHealth = mandatory?.month === lens && isTaxHealthEntry(mandatory);
-    const ownerWithdrawal = monthOf(entry) === lens && isOwnerWithdrawalEntry(entry);
-    return !taxHealth && !ownerWithdrawal;
+  const monthly = /^\d{4}-\d{2}$/.test(lens);
+  const visible = entries.filter((entry) => {
+    const classified = financeEntriesById.get(String(entry.id));
+    if (isOwnerWithdrawalEntry(entry) || classified?.line === "owner-pay") return false;
+    if (!monthly || entry.pendingInvoiceDraft) return true;
+    return !(monthOf(entry) === lens && isTaxHealthEntry(entry))
+      && !(classified?.month === lens && isTaxHealthEntry(classified));
   });
-}
-
-export function ownerWithdrawalEntries(entries, lens) {
-  if (!/^\d{4}-\d{2}$/.test(lens)) return [];
-  return (entries || []).filter((entry) => !entry.pendingInvoiceDraft && monthOf(entry) === lens && isOwnerWithdrawalEntry(entry));
-}
-
-export function ownerWithdrawalsMarkup(entries, lens, options) {
-  if (!/^\d{4}-\d{2}$/.test(lens)) return "";
-  const withdrawals = ownerWithdrawalEntries(entries, lens);
-  const rows = withdrawals.length
-    ? withdrawalsTableMarkup(withdrawals, options)
-    : html`<p class="bk-mandatory-payments__state">No owner withdrawals recorded for this month.</p>`;
-  return html`<section class="bk-mandatory-payments bk-owner-withdrawals" aria-labelledby="bk-owner-withdrawals-heading" data-owner-withdrawals>
-    <h2 id="bk-owner-withdrawals-heading">Owner withdrawals</h2>
-    ${rows}
-  </section>`;
+  // Finance can classify a statement fee before a ledger record exists.
+  // Prefer the existing reconciliation projection when it is available.
+  const seen = new Set(visible.map((row) => row.bankKey || row.id));
+  for (const row of financeEntriesById.values()) {
+    if (!row.bankKey || row.line !== "operating" || seen.has(row.bankKey) || seen.has(row.id)) continue;
+    if (lens !== "all" && !row.month.startsWith(lens)) continue;
+    seen.add(row.bankKey);
+    visible.push({
+      ...row, transactionDate: row.date, period: row.month, amountEur: row.eur,
+      entryType: row.direction === "in" ? "income" : "expense", reconciliationOnly: true,
+      reconciliationLabel: row.category, reconciliationState: "statement",
+    });
+  }
+  return visible;
 }
 
 export function mandatoryPaymentsMarkup(entries, lens, escapeHtml, state = "ready") {
@@ -236,10 +228,14 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
     return pendingPromise;
   }
 
+  function totalsForMonth(key) {
+    return summaries.get(key.slice(0, 4))?.months?.find((month) => month.month === key) || null;
+  }
+
   function selectedTotals() {
     const lens = getLens();
     if (/^\d{4}-\d{2}$/.test(lens)) {
-      return summaries.get(lens.slice(0, 4))?.months?.find((month) => month.month === lens) || null;
+      return totalsForMonth(lens);
     }
     if (/^\d{4}$/.test(lens)) return summaries.get(lens)?.totals || null;
     const yearsOfSummary = [...summaries.values()];
@@ -250,19 +246,17 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
     }, Object.fromEntries(VAT_ROWS.map(([field]) => [field, 0])));
   }
 
-  // `beside` is a section that sits next to VAT on a wide page (owner
-  // withdrawals), so the short VAT list does not leave half the row empty.
-  function markup(escapeHtml, beside = "") {
+  function markup(escapeHtml) {
     const lens = getLens();
     const mandatoryState = summaries.has(lens.slice(0, 4)) ? "ready" : error ? "error" : "loading";
     const vat = vatSectionMarkup(selectedTotals(), lens, escapeHtml);
     return mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState)
-      + (vat && beside ? html`<div class="bk-section-pair" data-section-pair>${vat}${beside}</div>` : vat + beside);
+      + vat;
   }
 
   function hasMandatoryEntry(id) {
     return isTaxHealthEntry(entryIndex.get(String(id)));
   }
 
-  return { ensure, entries, entryMap: () => entryIndex, hasMandatoryEntry, invalidate, markup };
+  return { ensure, entries, entryMap: () => entryIndex, hasMandatoryEntry, invalidate, markup, totalsForMonth };
 }

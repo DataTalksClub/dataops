@@ -54,7 +54,7 @@ test("the Review column: a ring that marks a pending posted row, a check on a re
   // Every row has the cell in the same place, the last one, and the head names it.
   for (const id of ["waiting", "done", "tax"]) assert.match(rowOf(markup, id), /<td class="bk-col-review">[\s\S]*?<\/td>\s*<\/tr>$/, id);
   assert.match(markup, /<th scope="col" class="bk-col-review">Review<\/th>\s*<\/tr>/);
-  assert.match(markup, /<td colspan="4" class="bk-month__totals-spacer"><\/td>\s*<td class="bk-col-review"><\/td>\s*<\/tr>/, "the Total row keeps the column");
+  assert.match(markup, /<th colspan="9" scope="row" data-month-total=/);
 });
 
 test("a table with a sponsor payment keeps room for the Deal link on every row", () => {

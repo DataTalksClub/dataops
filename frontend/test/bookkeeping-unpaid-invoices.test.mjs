@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { escapeHtml } from "../src/core/html.js";
 import { groupByMonth, ledgerTableMarkup, pendingInvoiceEntry } from "../src/surfaces/finance/bookkeeping-ledger.js";
-import { monthTotals } from "../src/surfaces/finance/bookkeeping-totals.js";
 import { createBookkeepingReview } from "../src/surfaces/finance/bookkeeping-review.js";
 import {
   carriedPeriods,
@@ -48,7 +47,6 @@ test("a draft recorded as not paid in its month is out of that month's table and
   const rows = page(A, B).tableRows([posted, ...drafts]);
   assert.deepEqual(rows.map((entry) => entry.id), ["posted", "invoice-draft:waiting"]);
   const groups = groupByMonth(rows);
-  assert.deepEqual(monthTotals(groups[0]), { rows: 2, unconverted: 0, net: -108, vat: 0 });
   const markup = ledgerTableMarkup({ groups, vocab: {}, reviewOf, e: escapeHtml });
   assert.match(markup, /data-pending-invoice="waiting"/);
   assert.doesNotMatch(markup, /data-pending-invoice="(unpaid|deferred)"|Unpaid|Deferred/);

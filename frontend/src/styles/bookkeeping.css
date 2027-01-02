@@ -137,11 +137,12 @@ tr.bk-month__column-totals > th {
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.bk-month__totals-missing {
-  margin-left: var(--dk-space-2);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
+.bk-month__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-3);
   font-weight: var(--dk-weight-regular);
+  font-variant-numeric: tabular-nums;
 }
 
 .bk-col-date { width: 6.5em; color: var(--dk-text-muted); }
@@ -180,7 +181,6 @@ tr.bk-month__column-totals > th {
 /* Groups a phone row lays out as lines; a wide table reads them in place. */
 .bk-who__tags,
 .bk-who__rest { display: contents; }
-.bk-month__totals-unit,
 .bk-review-glyph--draft { display: none; }
 /* Review: its own column, the same on every row. A ring while the row
    waits (the button that marks a posted row), a check once it is reviewed,
@@ -282,26 +282,7 @@ tr.bk-month__column-totals > th {
 .bk-mandatory-payments td:first-child { white-space: nowrap; }
 /* The VAT section is a short label and amount list: keep the amount near its label. */
 .bk-vat table { min-width: 0; max-width: 440px; }
-/* VAT and owner withdrawals share one row on a wide page. */
-.bk-section-pair { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-@media (min-width: 1100px) {
-  .bk-section-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); column-gap: var(--dk-space-6); }
-}
 .bk-mandatory-payments tfoot .bk-mandatory-payments__amount { text-align: right; }
-.bk-withdrawals th:nth-child(1) { width: 6.5em; }
-.bk-withdrawals :is(.bk-withdrawals__from, th:nth-child(4), .bk-withdrawals__to) { width: 9em; white-space: nowrap; }
-.bk-withdrawals__what { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bk-withdrawals__note { color: inherit; text-decoration: none; }
-@media (hover: hover) {
-.bk-withdrawals__note:hover { text-decoration: underline; }
-}
-.bk-withdrawals__note:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; border-radius: var(--dk-radius-sm); }
-/* The select's own inset stands in for half the cell padding, so its text sits under the "To" heading. */
-.bk-withdrawals td.bk-withdrawals__to { padding-left: var(--dk-space-1); }
-.bookkeeping-surface .bk-withdrawals__destination { width: 8em; }
-.bookkeeping-surface .bk-withdrawals__destination.is-unknown,
-.bk-withdrawals__unknown { color: var(--dk-text-muted); }
-.bk-withdrawals__unconverted { margin-left: var(--dk-space-2); color: var(--dk-text-muted); font-weight: var(--dk-weight-regular); }
 .bk-mandatory-payments__reference { margin-left: var(--dk-space-2); color: var(--dk-text-muted); }
 
 
@@ -377,11 +358,11 @@ tr.bk-month__column-totals > th {
   .bk-actions { flex: 1 1 100%; }
   /* The table reads as a list on a phone: one two-line row per transaction.
      Line one is the name and the amount, line two the date, what it was for
-     and what the row still needs (Draft, No category, the Deal link). The
-     review mark keeps its own column at the end of every row. Type, category,
+     and what the row still needs (Draft, No category).
+     Type, category,
      VAT, the invoice and the account are on the record the row opens. */
   .bk-table thead,
-  .bk-table tr > :is(.bk-col-account, .bk-col-vat, .bk-col-class, .bk-col-flag, .bk-month__totals-spacer),
+  .bk-table tr > :is(.bk-col-account, .bk-col-vat, .bk-col-class, .bk-col-flag),
   .bk-date__paid,
   .bk-col-review .bk-review-label { display: none; }
   .bk-table,
@@ -427,7 +408,7 @@ tr.bk-month__column-totals > th {
     white-space: nowrap;
   }
   .bk-row .bk-who > :is(.bk-who__what, .bk-who__rest) { grid-column: 2 / 4; grid-row: 2; }
-  .bk-row:has(.bk-who__tags) .bk-who > :is(.bk-who__what, .bk-who__rest) { grid-column: 2; }
+  .bk-row:has(.bk-who__tags > :not(.bk-who__deal)) .bk-who > :is(.bk-who__what, .bk-who__rest) { grid-column: 2; }
   .bk-row .bk-who__what { white-space: nowrap; }
   .bk-row :is(.bk-who__what, .bk-who__rest, .bk-col-date, .bk-who__tags) {
     padding-bottom: var(--dk-space-2);
@@ -462,24 +443,14 @@ tr.bk-month__column-totals > th {
   .bk-review-chip { display: inline-flex; }
   .bk-who__tags .dk-badge { min-height: 0; padding-block: 0; border: 0; line-height: var(--dk-space-4); }
   .bk-who__tags .bk-review-label { background: var(--dk-bg-hover); }
-  /* The Deal link is text at the end of line two; its touch area is wider
-     than the word and as tall as the line with the row's padding. */
-  .bk-row .bk-who__tags:has(.bk-who__deal) { align-self: stretch; padding-bottom: 0; }
-  .bk-row .bk-who__deal {
-    align-self: stretch;
-    align-items: flex-start;
-    justify-content: flex-end;
-    width: auto;
-    min-width: var(--dk-size-touch);
-    padding-bottom: var(--dk-space-2);
-    border: 0;
-    border-radius: var(--dk-radius-sm);
-    color: var(--dk-text-link);
-    line-height: inherit;
+  .bk-row .bk-who__deal,
+  .bk-row .bk-who__tags:has(> .bk-who__deal:only-child),
+  .bk-table tr.bk-row > .bk-col-review:has([data-review-state="reviewed"]) { display: none; }
+  .bk-table tr.bk-row:has([data-review-state="reviewed"]) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-right: var(--dk-space-2);
   }
-  /* Review: one 44px column, as tall as the row. A waiting row shows a ring
-     (the button on a posted row), a reviewed row the ring with its tick, a
-     row that needs no review a dash. */
+  /* Keep the touch target for rows awaiting review. */
   .bk-table tr > .bk-col-review { display: grid; grid-column: 4; grid-row: 1 / 3; place-items: center; width: auto; min-width: 0; max-width: none; height: auto; padding: 0; border: 0; background: none; }
   .bk-review-glyph--draft { display: inline-grid; }
   .bk-row > .bk-col-review:empty::after { content: "–"; color: var(--dk-text-faint); }
@@ -487,40 +458,14 @@ tr.bk-month__column-totals > th {
   .bk-table tr.bk-month__head { position: sticky; top: 0; z-index: 1; display: block; padding: 0; background: var(--dk-bg-surface); }
   .bk-table tr.bk-month__head > th { position: static; display: flex; align-items: center; height: var(--dk-size-touch); padding: 0 var(--dk-space-2); }
   /* Total: the label and the net amount on the rows' lines, the VAT under it. */
-  .bk-table tr.bk-month__column-totals { background: var(--dk-bg-muted); }
-  tr.bk-month__column-totals > :is(th, td) { background: none; }
-  tr.bk-month__column-totals > th { grid-column: 1 / 3; grid-row: 1 / 3; align-self: center; padding: var(--dk-space-3) 0; }
-  tr.bk-month__column-totals > .bk-col-money { grid-column: 3; grid-row: 1; padding-top: var(--dk-space-2); font-size: var(--dk-text-body); line-height: var(--dk-space-5); white-space: nowrap; }
-  .bk-table tr.bk-month__column-totals > .bk-col-vat {
-    display: block;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    height: auto;
-    padding: 0;
-    border: 0;
-    grid-column: 3;
-    grid-row: 2;
-    padding-bottom: var(--dk-space-2);
-    overflow: visible;
-    font-size: var(--dk-text-sm);
-    font-weight: var(--dk-weight-regular);
-    line-height: var(--dk-space-4);
-    text-align: right;
-    white-space: nowrap;
-  }
-  .bk-month__totals-unit { display: inline; }
-  .bk-month__totals-missing { display: block; margin-left: 0; }
+  .bk-table tr.bk-month__column-totals { display: block; background: var(--dk-bg-muted); }
+  .bk-table tr.bk-month__column-totals > th { padding: var(--dk-space-2); }
+  .bk-month__summary { flex-direction: column; gap: var(--dk-space-1); }
+  .bk-month__summary strong { float: right; }
   /* The tax and health-insurance review table wraps instead of scrolling. */
   .bk-mandatory-payments table { min-width: 0; }
   /* Narrow screens keep what answers the question: where the money went, and which tax was paid. */
-  .bk-withdrawals .bk-withdrawals__from,
   .bk-mandatory-payments .bk-mandatory-payments__who { display: none; }
-  .bk-withdrawals th:nth-child(1) { width: auto; }
-  .bk-withdrawals :is(th:nth-child(4), .bk-withdrawals__to) { width: 7em; }
-  .bookkeeping-surface .bk-withdrawals__destination { width: 6.5em; }
-  /* The note wraps between words; a word is broken only when it alone is wider than the column. */
-  .bk-withdrawals__what { max-width: none; overflow: visible; white-space: normal; overflow-wrap: break-word; }
   .bk-mandatory-payments__reference { display: block; margin-left: 0; overflow-wrap: anywhere; }
 }
 
@@ -530,8 +475,6 @@ tr.bk-month__column-totals > th {
   .bookkeeping-surface .bk-more > summary { width: var(--dk-size-touch); }
   .bk-who { min-height: var(--dk-size-touch); justify-content: center; }
   .bookkeeping-surface .bk-inline-select { height: var(--dk-size-touch); }
-  /* No hover on a touch screen: the destination select shows its edge, so it reads as a control. */
-  .bookkeeping-surface .bk-withdrawals__destination { border: 1px solid var(--dk-border-default); padding: 0 var(--dk-space-2); }
   .bookkeeping-surface .bk-table :is(.bk-review-mark, .bk-review-glyph) { width: var(--dk-size-touch); height: 100%; min-height: var(--dk-size-touch); }
   .bk-review .dk-button { min-height: var(--dk-size-touch); }
   .bookkeeping-surface button.bk-status__action { min-height: var(--dk-size-touch); }

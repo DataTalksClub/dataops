@@ -244,7 +244,7 @@ test("list searches the ledger by text and month", async () => {
     { id: "tx-b", transactionDate: "2043-02-01", amount: "-9.99", currency: "EUR", counterparty: "Invented Cafe", description: "Business lunch", period: "2043-02" },
     { id: "tx-c", transactionDate: "2043-01-15", amount: "500.00", currency: "EUR", counterparty: "Invented AI", description: "Refund", period: "2043-01" },
   ];
-  fakePortal({ "GET /api/bookkeeping/transactions": { items: rows } });
+  fakePortal({ "GET /api/finance/summary": { months: [{ month: "2043-02", incomeNetOfVat: 0, expensesNetOfVat: 0, netProfitExVat: 0 }] }, "GET /api/bookkeeping/transactions": { items: rows } });
   const io = captureIo();
   assert.equal(await run(["bookkeeping", "list", "--search", "invented ai"], io), 0);
   const text = io.text();
@@ -871,7 +871,7 @@ test("reports lists the existing monthly snapshots, newest month first", async (
 });
 
 test("ledger search shows void status and reason while the active list excludes voids", async () => {
-  fakePortal({ "GET /api/bookkeeping/transactions": ({ query }) => ({ items: query.includeVoided === "true"
+  fakePortal({ "GET /api/finance/summary": { months: [{ month: "2043-02", incomeNetOfVat: 0, expensesNetOfVat: 0, netProfitExVat: 0 }] }, "GET /api/bookkeeping/transactions": ({ query }) => ({ items: query.includeVoided === "true"
     ? [{ id: "zero", counterparty: "Example", transactionDate: "2043-02-01", voidStatus: "voided", voidReason: "Owner exclusion" }] : [] }) });
   const io = captureIo();
   assert.equal(await run(["bookkeeping", "list", "--month", "2043-02", "--search", "Example"], io), 0);
@@ -879,4 +879,28 @@ test("ledger search shows void status and reason while the active list excludes 
   const active = captureIo();
   assert.equal(await run(["bookkeeping", "list", "--month", "2043-02"], active), 0);
   assert.match(active.text(), /0 rows/);
+});
+
+test("month list keeps all sources and review states on the paid date with the Finance totals", async () => {
+  const months = [10, 11, 12].map((n) => ({
+    month: `2043-${n}`, incomeNetOfVat: 110 + n, expensesNetOfVat: n - 11.25, netProfitExVat: 121.25,
+  }));
+  const items = months.flatMap(({ month }) => Array.from({ length: 51 }, (_, i) => ({
+    id: month + i, transactionDate: "2043-09-30", paidDate: month + "-01", period: "2043-09",
+    sourceType: ["invoice", "statement", "manual"][i % 3], reviewed: i % 2 === 0,
+  })));
+  fakePortal({
+    "GET /api/bookkeeping/transactions": { items },
+    "GET /api/finance/summary": ({ query }) => {
+      assert.equal(query.year, "2043");
+      return { months };
+    },
+  });
+  for (const totals of months) {
+    const io = captureIo();
+    assert.equal(await run(["bookkeeping", "list", "--month", totals.month, "--json"], io), 0);
+    assert.deepEqual(io.json().totals, totals);
+    assert.equal(io.json().items.length, 51);
+    assert.ok(io.json().items.every((item) => item.paidDate.startsWith(totals.month)));
+  }
 });

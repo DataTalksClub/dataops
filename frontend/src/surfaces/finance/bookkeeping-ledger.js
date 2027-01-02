@@ -10,7 +10,7 @@ import { statementLinePath, transactionPath } from "./bookkeeping-paths.js";
 import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
-import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals.js";
+import { monthTotalsRowMarkup } from "./bookkeeping-totals.js";
 import { reviewCellMarkup, reviewPhoneChips, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
@@ -121,7 +121,7 @@ export function originalValue(entry) {
 // Signed net EUR value: the gross amount minus VAT, in the transaction's
 // direction. VAT-free rows keep their gross value.
 export function netValue(entry, financeEntry) {
-  const gross = eurValue(entry);
+  const gross = financeEntry?.eur != null ? sign(entry) * financeEntry.eur : eurValue(entry);
   if (gross === null) return null;
   // A pending draft has no Finance entry yet: its VAT is the parsed invoice's.
   const vat = Number(financeEntry?.vatEur ?? (entry?.pendingInvoiceDraft ? ledgerVatEur(entry) : undefined));
@@ -130,7 +130,7 @@ export function netValue(entry, financeEntry) {
 }
 
 const filled = (value) => String(value ?? "").trim() !== "";
-const cents = (value) => Math.sign(value) * Math.round(Math.abs(value) * 100 + 1e-8);
+
 
 // The value list a classification dropdown offers: every distinct value in
 // use, the most common spelling winning among case/space variants.
@@ -304,7 +304,6 @@ export function ledgerClickAction(target) {
 }
 
 const BANK_ONLY_EXCEPTION_LABELS = {
-  owner_withdrawal: "Owner withdrawal",
   bank_fee: "Bank fee",
   tk_debit: "TK health insurance debit",
   tax_debit: "Tax debit",
@@ -449,19 +448,7 @@ export function groupByMonth(entries) {
     .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : b.localeCompare(a)))
     .map(([month, rows]) => {
       const sorted = [...rows].sort(byDateAsc);
-      let moneyIn = 0, moneyOut = 0, unconverted = 0;
-      for (const entry of sorted) {
-        if (!countsInLedgerTotals(entry)) continue;
-        const value = eurValue(entry);
-        if (value === null) unconverted += 1;
-        // Mirror Finance contra-expense totals: a supplier credit is
-        // neither money in nor money out (and never revenue), even when
-        // the refund exceeds the month's expenses.
-        else if (isSupplierCreditEntry(entry)) continue;
-        else if (value >= 0) moneyIn += cents(value);
-        else moneyOut += cents(value);
-      }
-      return { month, entries: sorted, moneyIn: moneyIn / 100, moneyOut: moneyOut / 100, unconverted };
+      return { month, entries: sorted };
     });
 }
 
@@ -752,6 +739,7 @@ export function ledgerTableMarkup({
   getAllocationDocument = () => null,
   vocab,
   financeEntriesById = new Map(),
+  totalsForMonth = () => null,
   // A single-month lens already names the month in the period navigator, so
   // the in-table month group head would repeat it in every section.
   hideGroupHead = false,
@@ -780,7 +768,7 @@ export function ledgerTableMarkup({
           }
           return ledgerRowMarkup(entry, { hasEvidence, hasInvoice, vocab, financeEntry: financeEntriesById.get(entry.id), statementLinks, reviewOf, e });
         }).join("")}
-        ${monthTotalsRowMarkup(group, financeEntriesById, e)}
+        ${monthTotalsRowMarkup(group.month, totalsForMonth(group.month), e)}
       </tbody>`;
   }).join("");
   // A table with a sponsor payment keeps room for the Deal link on every

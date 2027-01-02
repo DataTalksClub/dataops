@@ -543,7 +543,7 @@ describe("Finance surface boundary", () => {
     assert.equal(sponsorControl.focused, true);
   });
 
-  test("loads classified bank-only owner rows into the internal bookkeeping table", async () => {
+  test("keeps classified owner rows in reconciliation only", async () => {
     const { document, finance, requests } = createHarness({
       request: async (url) => {
         const path = requestPath(url);
@@ -569,9 +569,7 @@ describe("Finance surface boundary", () => {
     await finance.renderBookkeepingSurface();
     await settle();
     const ledger = document.surface.querySelector(".bookkeeping-ledger");
-    assert.match(ledger.innerHTML, /data-bank-only="synthetic-bank-owner-row"/);
-    assert.match(ledger.innerHTML, /title="Synthetic Owner Transfer">Synthetic private withdrawal<\/td>/);
-    assert.match(ledger.innerHTML, /data-withdrawal-destination="synthetic-bank-owner-row"/);
+    assert.doesNotMatch(ledger.innerHTML, /synthetic-bank-owner-row|Synthetic private withdrawal|Owner withdrawals|data-owner-withdrawals/);
     assert.doesNotMatch(ledger.innerHTML, /Owner withdrawal · confirmed/);
     assert.doesNotMatch(ledger.innerHTML, /data-tx="synthetic-owner-row"|data-inline-field=/);
     assert.ok(requests.some(({ url }) => requestPath(url) === "/api/reconcile/months/2026-08"));

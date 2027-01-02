@@ -29,8 +29,6 @@ import {
   mandatoryKind,
   mandatoryPaymentsMarkup,
   monthlyLedgerEntries,
-  ownerWithdrawalEntries,
-  ownerWithdrawalsMarkup,
 } from "../src/surfaces/finance/bookkeeping-vat.js";
 
 import { escapeHtml } from "../src/core/html.js";
@@ -114,9 +112,6 @@ test("month groups run newest first, rows oldest first, with EUR in/out totals",
   const groups = groupByMonth(rows);
   assert.deepEqual(groups.map((g) => g.month), ["2026-09", "2026-08"]);
   assert.deepEqual(groups[0].entries.map((e) => e.id), ["d", "a", "b"]);
-  assert.equal(groups[0].moneyIn, 2000);
-  assert.equal(groups[0].moneyOut, -86);
-  assert.equal(groups[0].unconverted, 1);
 });
 
 test("cash month uses paid date only, falling back to the transaction booking date", () => {
@@ -177,7 +172,7 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);
   assert.match(markup, /Invoice<\/th>/);
-  assert.match(markup, /title="Net column total in EUR">€1,901\.10<\/td>/, "one Total row closes the table");
+  assert.match(markup, /Totals unavailable/, "no local sum while Finance is unavailable");
   assert.doesNotMatch(markup, /Money in|Money out|Grand total|bk-month__totals-row/);
   assert.equal(JSON.stringify(rows), before);
 });
@@ -202,7 +197,7 @@ test("amounts use their displayed sign for refunds, bank rows and foreign curren
   assert.match(markup, /bk-col-eur bk-amount--positive"><span[^>]*>\+\$18\.00<\/span>/);
   assert.match(markup, /bk-col-eur"><span[^>]*>EUR\?<\/span>/);
   assert.match(markup, /bk-col-eur">\+€0\.00<\/td>/);
-  assert.match(markup, /title="Net column total in EUR">€13\.00<\/td>/, "the refund and the transfer both count");
+  assert.match(markup, /Totals unavailable/, "no local sum while Finance is unavailable");
 });
 
 test("allocated invoices replace the aggregate row while totals and payment drill-through remain singular", () => {
@@ -248,11 +243,10 @@ test("allocated invoices replace the aggregate row while totals and payment dril
   assert.equal(displayRowCount(groups[0].entries), 3, "one parent with three allocations is three visible rows");
   assert.equal(displayRowCount([...groups[0].entries, { id: "bank-only", reconciliationOnly: true }]), 4,
     "a bank-only row contributes one visible row");
-  assert.equal(groups[0].moneyOut, -123, "the month total counts the parent payment once");
   assert.equal((markup.match(/class="bk-row/g) || []).length, 3, "the main table shows only the three invoice rows");
   assert.match(markup, /class="bk-month__count dk-mono">3<\/span>/, "the visible row count follows expanded rows");
   assert.doesNotMatch(markup, /Synthetic Card Settlement/, "the opaque payment total is not a fourth monetary row");
-  assert.match(markup, /title="Net column total in EUR">−€123\.00<\/td>/, "the month total still counts the payment once");
+  assert.match(markup, /Totals unavailable/, "no local sum while Finance is unavailable");
   assert.match(markup, /Synthetic Compute GmbH[\s\S]*Dedicated cluster[\s\S]*−€100\.00/);
   assert.match(markup, /Synthetic Domain Ltd[\s\S]*Domain renewal[\s\S]*−€20\.00/);
   assert.match(markup, /Synthetic Mail BV[\s\S]*Email service[\s\S]*−€3\.00/);
@@ -320,10 +314,10 @@ test("allocated invoice Net and VAT use each child's VAT rather than the payment
     { net: "−€3.00", vat: "–" },
   ]);
   assert.equal(payment.allocations[0].paidDate, "2026-09-30", "the stored invoice date remains untouched by projection");
-  assert.match(markup, /title="Net column total in EUR">−€121\.00<\/td>/, "the Total row adds the invoice rows as displayed");
+  assert.match(markup, /Totals unavailable/, "no local sum while Finance is unavailable");
 });
 
-test("classified owner, fee, and TK statement rows stay visible without becoming editable ledger records", () => {
+test("only fee and TK statement projections stay visible without becoming editable ledger records", () => {
   const monthRows = [
     { id: "owner", date: "2026-10-07", counterparty: "Synthetic Owner Transfer", description: "Synthetic private withdrawal",
       amount: "-44.25", currency: "EUR", bank: { key: "bank-owner", accountId: "synthetic-account", date: "2026-10-07", amount: "-44.25", currency: "EUR", counterparty: "Synthetic Owner Transfer" },
@@ -338,18 +332,18 @@ test("classified owner, fee, and TK statement rows stay visible without becoming
       amount: "-3.00", currency: "EUR", bank: { key: "bank-fee-pending", accountId: "synthetic-account", date: "2026-10-10", amount: "-3.00", currency: "EUR", counterparty: "Synthetic Bank" },
       exception: { kind: "bank_fee", satisfied: false } },
   ];
-  const projected = monthRows.map(bankOnlyEntryFromMonthRow);
-  assert.deepEqual(projected.map((entry) => entry.category), ["Owner withdrawal", "Bank fee", "TK health insurance debit", "Bank fee"]);
+  assert.equal(bankOnlyEntryFromMonthRow(monthRows[0]), null);
+  const projected = monthRows.map(bankOnlyEntryFromMonthRow).filter(Boolean);
+  assert.deepEqual(projected.map((entry) => entry.category), ["Bank fee", "TK health insurance debit", "Bank fee"]);
   const groups = groupByMonth(projected);
   assert.equal(groups[0].month, "2026-10");
-  assert.equal(groups[0].entries.length, 4);
-  assert.equal(groups[0].moneyOut, -59.25);
+  assert.equal(groups[0].entries.length, 3);
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => true, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.equal((markup.match(/data-bank-only=/g) || []).length, 4);
+  assert.equal((markup.match(/data-bank-only=/g) || []).length, 3);
   const bankRow = markup.match(/<tr class="bk-row bk-row--statement-only[^>]*>([\s\S]*?)<\/tr>/)?.[1] || "";
   assert.equal((bankRow.match(/<td class="bk-col-/g) || []).length, 9);
   assert.ok(bankRow.indexOf("bk-col-account") > bankRow.indexOf("bk-col-flag"), "Account is the last bank-only cell");
-  assert.match(markup, /Synthetic Owner Transfer[\s\S]*Owner withdrawal · confirmed/);
+  assert.doesNotMatch(markup, /Synthetic Owner Transfer[\s\S]*Owner withdrawal · confirmed/);
   assert.match(markup, /Synthetic health insurance debit[\s\S]*TK health insurance debit · confirmed/);
   assert.doesNotMatch(markup, /Bank fee · confirmed/, "a confirmed bank fee drops its redundant middle caption");
   assert.match(markup, /Monthly account fee/, "the confirmed bank fee keeps its source description");
@@ -412,9 +406,6 @@ test("the normal month ledger shows statement debits and credits with missing re
   assert.equal(displayRowCount(scoped), 3);
   assert.deepEqual(projected.map((entry) => resolveAccountName(entry)), ["Finom EUR", "Revolut Business EUR"]);
   const groups = groupByMonth(scoped);
-  assert.equal(groups[0].moneyIn, 0);
-  assert.equal(groups[0].moneyOut, -86);
-  assert.equal(groupByMonth([unconverted])[0].unconverted, 0);
   const markup = ledgerTableMarkup({ groups, vocab: {}, e: escapeHtml });
   const debitMarkup = markup.match(/data-bank-only="missing-debit">([\s\S]*?)<\/tr>/)[1];
   assert.match(debitMarkup, /datetime="2026-07-12"/);
@@ -610,11 +601,11 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
       currency: "EUR", entryType: "expense", category: "Owner pay", ownerPayType: "draw",
       statementRef: "Synthetic statement E" },
   ];
-  rows.push(bankOnlyEntryFromMonthRow({
+  assert.equal(bankOnlyEntryFromMonthRow({
     date: "2026-04-24", counterparty: "Synthetic Statement Transfer", description: "Synthetic private withdrawal",
     bank: { key: "synthetic-owner-bank-key", date: "2026-04-24", amount: "-7.00", currency: "EUR", accountId: "synthetic-account" },
     exception: { kind: "owner_withdrawal", satisfied: true },
-  }));
+  }), null);
   const financeEntries = [
     { id: "synthetic-tax-debit", month, date: "2026-04-14", direction: "out", line: "vat",
       mandatoryKind: "tax_debit", refund: false, counterparty: "Synthetic Tax Office", amount: "120.00", currency: "EUR", eur: 120 },
@@ -631,7 +622,6 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.deepEqual(ordinary, rows.filter((entry) => !entry.reconciliationOnly && !isReportExempt(entry)),
     "ordinary source rows match the report-exemptions rule after allocation");
   const groups = groupByMonth(ordinary);
-  assert.equal(groups[0].moneyOut, -80, "ordinary totals exclude all tax and health-insurance amounts");
   assert.equal(displayRowCount(groups[0].entries), 3, "two allocation rows and one consulting fee remain visible");
   const ordinaryMarkup = ledgerTableMarkup({
     groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml,
@@ -639,7 +629,7 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.match(ordinaryMarkup, /Synthetic Compliance Advisor/);
   assert.doesNotMatch(ordinaryMarkup, /Synthetic Tax Office|Synthetic Refund Office|Synthetic Health Fund/);
   assert.equal((ordinaryMarkup.match(/bk-row--allocation-child/g) || []).length, 2);
-  assert.match(ordinaryMarkup, /title="Net column total in EUR">−€80\.00<\/td>/);
+  assert.match(ordinaryMarkup, /Totals unavailable/, "no local sum while Finance is unavailable");
 
   const taxMarkup = mandatoryPaymentsMarkup(financeEntries, month, escapeHtml);
   assert.equal((taxMarkup.match(/<tr>/g) || []).length, 4, "one row per classified exception plus the table header");
@@ -652,33 +642,7 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.doesNotMatch(taxMarkup, /Money out total/, "the section lists its rows without a total line");
   assert.doesNotMatch(taxMarkup, /Synthetic Compliance Advisor|Synthetic Combined Settlement/);
 
-  const withdrawals = ownerWithdrawalEntries(rows, month);
-  assert.deepEqual(withdrawals.map((entry) => entry.id), [
-    "synthetic-owner-draw", "bank-only:synthetic-owner-bank-key",
-  ]);
-  const ownerMarkup = ownerWithdrawalsMarkup(rows, month, {
-    hasEvidence: () => false,
-    hasInvoice: () => false,
-    getAllocationDocument: () => null,
-    vocab: {},
-    selectedId: "",
-    financeEntriesById: finance,
-    statementLinks: new Map(),
-    e: escapeHtml,
-  });
-  assert.match(ownerMarkup, /data-owner-withdrawals/);
-  assert.match(ownerMarkup, /<h2 id="bk-owner-withdrawals-heading">Owner withdrawals<\/h2>/,
-    "the section heading carries no month; the period navigator names it once at the top");
-  assert.equal((ownerMarkup.match(/data-bank-only=/g) || []).length, 1,
-    "the classified bank-only owner projection stays visible in the owner section");
-  assert.equal((ownerMarkup.match(/data-tx="synthetic-owner-draw"/g) || []).length, 1,
-    "the owner-pay draw stays visible in the owner section");
-  assert.match(ownerMarkup, /Synthetic private withdrawal/);
-  assert.doesNotMatch(ownerMarkup, /Owner withdrawal · confirmed|Shown separately|Cash incl\. VAT|Money in|bk-col-vat/,
-    "the section carries no ledger-only columns, hint line or cash footer");
-  assert.match(ownerMarkup, /<th scope="row" colspan="2">Total<\/th>[\s\S]*−€18\.00/);
-  assert.doesNotMatch(ownerMarkup, /Synthetic Tax Office|Synthetic Refund Office|Synthetic Health Fund|Synthetic Compliance Advisor/);
-
+  assert.doesNotMatch(ledgerTableMarkup({ groups, vocab: {}, hasEvidence: () => false, e: escapeHtml }), /Synthetic Owner Transfer/);
   const fullCsv = formatFullCsv(rows.filter((entry) => !entry.reconciliationOnly));
   for (const counterparty of ["Synthetic Tax Office", "Synthetic Refund Office", "Synthetic Health Fund", "Synthetic Compliance Advisor"])
     assert.match(fullCsv, new RegExp(counterparty), `${counterparty} remains in the native export`);
@@ -686,7 +650,7 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.equal((fullCsv.match(/Synthetic Combined Settlement/g) || []).length, 1,
     "the native export keeps the one source payment row for an allocated payment");
   assert.equal(JSON.stringify(rows), before, "the UI partition leaves source rows and statements unchanged");
-  assert.deepEqual(monthlyLedgerEntries(rows, "2026", finance), rows, "year and all-record views retain their existing behavior");
+  assert.deepEqual(monthlyLedgerEntries(rows, "2026", finance), rows.filter((entry) => !entry.ownerPayType), "withdrawals stay out of year lists");
 });
 
 test("unmatched mandatory statement row appears only in the mandatory section", async () => {
@@ -811,8 +775,6 @@ test("the month totals reconcile with the rows shown and show net, VAT and cash"
   });
   const columnTotals = markup.match(/<tr class="bk-month__column-totals">[\s\S]*?<\/tr>/)[0];
   assert.match(columnTotals, /data-month-total="2026-10"/);
-  assert.match(columnTotals, /title="Net column total in EUR">−€160\.00<\/td>/);
-  assert.match(columnTotals, /title="VAT column total in EUR"><span class="bk-month__totals-unit">VAT <\/span>€26\.32<\/td>/);
   assert.doesNotMatch(markup, /bk-month__totals-row/, "the Total row is the whole footer");
   assert.doesNotMatch(markup, /bk-month__head/);
 });
@@ -883,8 +845,6 @@ test("pending invoice drafts render in their month as a Draft in the Review colu
   const groups = groupByMonth([posted, draft]);
   assert.equal(groups.length, 1);
   assert.equal(groups[0].month, "2026-11");
-  assert.equal(groups[0].moneyOut, -100, "pending draft amount stays out of month totals");
-  assert.equal(groups[0].unconverted, 0);
 
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
   assert.match(markup, /data-pending-invoice="inv-pending-1"/);
@@ -1079,7 +1039,7 @@ test("posted supplier credits show positive original, EUR and net amounts", () =
   assert.match(markup, /title="Original \+\$100\.00"/, "the booked original stays positive too");
 });
 
-test("posted refunds stay out of money in/out totals, even when the refund exceeds expenses", () => {
+test("pending and posted refunds cannot produce a local footer sum", () => {
   const debit = {
     id: "synthetic-expense-50",
     transactionDate: "2026-11-10",
@@ -1131,13 +1091,11 @@ test("posted refunds stay out of money in/out totals, even when the refund excee
     extraction: { method: "synthetic", documentType: "credit_note", direction: "expense" },
   });
   const groups = groupByMonth([debit, refund, income, pending]);
-  assert.equal(groups[0].moneyIn, 200, "only operating income is money in");
-  assert.equal(groups[0].moneyOut, -50, "only the debit is money out; the refund reduces expenses elsewhere");
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.match(markup, /title="Net column total in EUR">€280\.00<\/td>/, "the refund counts as displayed in the Net column");
+  assert.match(markup, /Totals unavailable/, "no local sum while Finance is unavailable");
 });
 
-test("single-month view names the month once: VAT/tax/owner headings carry no month", async () => {
+test("single-month view names the month once: VAT/tax headings carry no month", async () => {
   const summary = {
     entries: [],
     months: [{ month: "2026-10", outputVat: 1, inputVat: 2, vatPaid: 3, vatRefunded: 4, projectedVat: -1 }],
@@ -1168,8 +1126,5 @@ test("single-month view names the month once: VAT/tax/owner headings carry no mo
   const all = financeFor("all");
   await all.ensure();
   assert.match(all.markup(escapeHtml), /<h2 id="bk-vat-heading">VAT · All records<\/h2>/);
-  const paired = single.markup(escapeHtml, '<section data-beside></section>');
-  assert.match(paired, /<div class="bk-section-pair" data-section-pair><section class="bk-mandatory-payments bk-vat"[\s\S]*<section data-beside><\/section><\/div>/,
-    "owner withdrawals sit beside VAT in one row");
   assert.doesNotMatch(single.markup(escapeHtml), /bk-section-pair/, "VAT alone needs no pair wrapper");
 });

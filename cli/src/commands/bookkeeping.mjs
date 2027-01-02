@@ -13,8 +13,9 @@ Usage
   dataops bookkeeping list [--search TEXT] [--month YYYY-MM] [--limit N] [--json]
       List active rows, newest first. --search includes voided rows and matches counterparty,
       description, statement reference, comment and id (case-insensitive);
-      --month filters by transaction month or booked period. Read-only: this
-      is the CLI counterpart of the web bookkeeping ledger view.
+      --month uses paid date, then transaction date. Monthly lists default to
+      all rows and show whole-month Finance totals in EUR excluding VAT.
+      Search and --limit narrow the rows only.
 
   dataops bookkeeping show <transaction-id> [--json]
       Read all stored transaction fields, void state, audit history and
@@ -478,22 +479,47 @@ export async function list(args, io) {
   const limit = args.limit === undefined ? 50 : Number(args.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new UsageError("--limit must be an integer between 1 and 1000.");
   const needle = args.search === undefined ? "" : String(args.search).trim().toLowerCase();
-  const items = await transactions(apiFor(args), Boolean(needle));
-  const matched = items.filter((item) => {
-    if (month && !(String(item.transactionDate || "").startsWith(month) || item.period === month)) return false;
+  const api = apiFor(args);
+  const [items, summary] = await Promise.all([
+    transactions(api, Boolean(needle)),
+    month ? api.get("/api/finance/summary", { query: { year: month.slice(0, 4) } }) : null,
+  ]);
+  const booked = summary?.months.find((row) => row.month === month);
+  const totals = booked && {
+    month, incomeNetOfVat: booked.incomeNetOfVat, expensesNetOfVat: booked.expensesNetOfVat,
+    netProfitExVat: booked.netProfitExVat, unconvertedCount: booked.unconvertedCount,
+  };
+  const entries = new Map(summary?.entries?.map((row) => [row.id, row]));
+  const date = (item) => entries.get(item.id)?.date || item.paidDate || item.transactionDate || "";
+  // Include Finance's statement-only operating items without inventing ledger IDs.
+  const posted = new Set(items.map((item) => item.id));
+  const projections = [...entries.values()].filter((row) =>
+    row.bankKey && row.line === "operating" && row.month === month && !posted.has(row.id)
+  ).map((row) => ({
+    ...row, transactionDate: row.date, period: row.month, amountEur: row.eur,
+    entryType: row.direction === "in" ? "income" : "expense", reconciliationOnly: true,
+  }));
+  const matched = [...items, ...projections].filter((item) => {
+    if (month && !date(item).startsWith(month)) return false;
+    if (item.line === "owner-pay" || entries.get(item.id)?.line === "owner-pay") return false;
     if (needle) {
       const haystack = [item.counterparty, item.description, item.statementRef, item.comment, item.id].filter(Boolean).join(" ").toLowerCase();
       if (!haystack.includes(needle)) return false;
     }
     return true;
-  }).sort((a, b) => String(b.transactionDate || "").localeCompare(String(a.transactionDate || "")));
-  const result = { total: matched.length, items: matched.slice(0, limit) };
+  }).sort((a, b) => date(b).localeCompare(date(a)));
+  const shown = month && args.limit === undefined ? matched : matched.slice(0, limit);
+  const result = { total: matched.length, items: shown, ...(totals ? { totals } : {}) };
   if (!args.json) {
     for (const item of result.items) {
       const kind = [item.entryType, item.subtype, item.category].filter(Boolean).join(" / ");
-      io.print(`${item.transactionDate || "          "}  ${String(item.amount ?? "").padStart(10)} ${String(item.currency || "").padEnd(3)}  ${item.counterparty || "(no counterparty)"}  ${item.description || ""}${kind ? `  [${kind}]` : ""}  ${item.id}${item.voidStatus === "voided" ? `  [voided] ${item.voidReason || ""}` : ""}`);
+      io.print(`${date(item) || "          "}  ${String(item.amount ?? "").padStart(10)} ${String(item.currency || "").padEnd(3)}  ${item.counterparty || "(no counterparty)"}  ${item.description || ""}${kind ? `  [${kind}]` : ""}  ${item.id}${item.reconciliationOnly ? "  [statement only]" : ""}${item.voidStatus === "voided" ? `  [voided] ${item.voidReason || ""}` : ""}`);
     }
     io.print(`${result.total} ${result.total === 1 ? "row" : "rows"}${result.total > result.items.length ? `, first ${result.items.length} shown` : ""}.`);
+  }
+  if (!args.json && totals) {
+    io.print(`Full ${month} · EUR excl. VAT · Income ${totals.incomeNetOfVat.toFixed(2)} · Expenses after credits ${totals.expensesNetOfVat.toFixed(2)} · Profit ${totals.netProfitExVat.toFixed(2)}`);
+    if (totals.unconvertedCount) io.print(`${totals.unconvertedCount} without EUR conversion`);
   }
   return result;
 }
