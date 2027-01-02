@@ -687,12 +687,18 @@ describe("Finance surface boundary", () => {
 
   test("a first visit draws the table when the transactions arrive, without waiting for the summary, review or statement lines", async () => {
     const books = monthServer();
+    books.hold("/api/bookkeeping/transactions");
     books.hold("/api/bookkeeping/invoices");
     books.hold("/api/finance/summary?year=2026");
     books.hold("/api/bookkeeping/review?period=2026-11");
     books.hold("/api/reconcile/months/2026-11");
     const { document, finance } = books.open();
-    await finance.renderBookkeepingSurface();
+    const loading = finance.renderBookkeepingSurface();
+    await settle();
+    assert.equal(books.calls[0], "GET /api/bookkeeping/transactions");
+    assert.doesNotMatch(books.calls.join("\n"), /\/api\/(finance\/summary|bookkeeping\/review|reconcile\/months)/);
+    books.release("/api/bookkeeping/transactions");
+    await loading;
     await settle();
     assert.match(shown(document), /Synthetic Hosting/);
     assert.match(shown(document), /Synthetic Tools/);
@@ -713,6 +719,38 @@ describe("Finance surface boundary", () => {
     assert.doesNotMatch(shown(document), /Loading tax and health-insurance entries/);
     assert.match(shown(document), /Synthetic Hosting/);
     assert.match(shown(document), /Synthetic Draft Vendor/);
+  });
+
+  test("invoice failures leave the ledger usable and block exports and report packages until invoices recover", async () => {
+    const books = monthServer();
+    const invoicePath = "/api/bookkeeping/invoices";
+    const invoices = books.answers[invoicePath];
+    delete books.answers[invoicePath];
+    const { document, finance } = books.open();
+    await finance.renderBookkeepingSurface();
+    await settle();
+    assert.match(shown(document), /Synthetic Hosting/);
+    const feedback = document.surface.querySelector("[data-bk-invoice-load]");
+    const notice = feedback.children[0];
+    assert.equal(notice.attributes.get("role"), "alert");
+    assert.match(notice.children[0].textContent, /Could not load forwarded invoices/);
+    const control = (selector) => document.surface.querySelector(selector);
+    control("[data-report-month]").value = "2026-11";
+    for (const selector of ["[data-export-report-csv]", "[data-copy-report]", "[data-export-full-csv]", "[data-report]"]) {
+      await control(selector).dispatch("click");
+      assert.match(control("[data-bookkeeping-status]").textContent, /Transactions and forwarded invoices must be available/);
+    }
+    assert.doesNotMatch(books.calls.join("\n"), /reports\/(accountant|snapshot)/);
+
+    books.answers[invoicePath] = invoices;
+    await notice.children[1].dispatch("click");
+    await settle();
+    assert.match(shown(document), /Synthetic Draft Vendor/);
+    assert.equal(feedback.children.length, 0);
+    books.answers["POST /api/bookkeeping/reports/snapshot"] = { warnings: {} };
+    await control("[data-report]").dispatch("click");
+    await settle();
+    assert.ok(books.calls.includes("POST /api/bookkeeping/reports/snapshot"));
   });
 
   test("returning to a month shows its table, review marks and sections at once from memory, before any request answers", async () => {

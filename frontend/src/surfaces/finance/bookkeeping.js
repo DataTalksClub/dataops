@@ -167,7 +167,7 @@ export function createBookkeepingSurface(context) {
         followDefaultLens = !route.lens;
         lens = route.lens || defaultLens || lens;
         view = route.view;
-        if (lens !== previousLens) {
+        if (lens !== previousLens && ledgerLoaded) {
           bankOnlyEntries = [];
           delete ledger.dataset.reviewFocus;
           void refreshBankOnlyRows();
@@ -230,6 +230,7 @@ export function createBookkeepingSurface(context) {
       bankOnlyEntries = [];
       delete ledger.dataset.reviewFocus;
       renderAll();
+      if (!ledgerLoaded) return;
       void refreshBankOnlyRows();
       void loadStatementLinks();
       void review.refresh();
@@ -239,7 +240,7 @@ export function createBookkeepingSurface(context) {
       navigation.refresh();
       renderView();
       renderLedger();
-      void financeSummary.ensure();
+      if (ledgerLoaded) void financeSummary.ensure();
       if (view === "package") renderPackageReview();
       syncUrl();
     }
@@ -859,21 +860,21 @@ export function createBookkeepingSurface(context) {
       .querySelector("[data-vat-year]")
       .addEventListener("change", renderVat);
     setupAccountsReady = true;
-    async function loadTransactions({ retry = false } = {}) {
+    async function loadTransactions() {
       ledger.textContent = "Loading transactions…";
       ledger.setAttribute("aria-busy", "true");
       try {
         const transactions = await api("/transactions");
         if (!surface.isConnected) return;
         entries = transactions.items || [];
-        const lensChanged = updateDefaultLens();
+        updateDefaultLens();
         const vatYears = surface.querySelector("[data-vat-year]");
         const years = yearsOf(entries, lens);
         vatYears.innerHTML = years.map((y) => html`<option>${y}</option>`).join("");
         vatYears.value = years[0] || "";
         markEntriesLoaded();
         ledgerLoaded = true;
-        const lensReads = lensChanged || retry ? loadLensReads() : addressedLensReads;
+        const lensReads = loadLensReads();
         // Give cached sources one turn to join the first paint.
         await memory.known(Promise.resolve(), lensReads, invoiceReads, evidenceReads);
         if (!surface.isConnected) return;
@@ -887,11 +888,14 @@ export function createBookkeepingSurface(context) {
       } catch (error) {
         if (!surface.isConnected) return;
         markEntriesLoaded();
-        loadFailure(ledger, `Could not load bookkeeping: ${error.message}`, () => loadTransactions({ retry: true }), "Retry transactions");
+        loadFailure(ledger, `Could not load bookkeeping: ${error.message}`, loadTransactions, "Retry transactions");
       } finally {
         ledger.removeAttribute("aria-busy");
       }
     }
+    // Let the ledger enter the network queue first. The selected lens may
+    // change while it loads, so start its own reads with the posted rows.
+    const transactions = loadTransactions();
     const invoiceReads = loadInvoices();
     const evidenceReads = readEvidence().then((evidence) => {
       if (!surface.isConnected) return;
@@ -900,9 +904,6 @@ export function createBookkeepingSurface(context) {
       // The files view groups linked evidence by transaction month once it is available.
       void transactions.then(() => { if (surface.isConnected) renderDocuments(); });
     }, () => { if (surface.isConnected) failEvidence(); });
-    // Addressed lenses can read their own summary and statement data immediately.
-    const addressedLensReads = /^\d{4}(-\d{2})?$/.test(lens) ? loadLensReads() : null;
-    const transactions = loadTransactions();
     renderView();
     memory.onRefreshed(() => surface.isConnected && safeAction(refreshFromServer, "Could not refresh bookkeeping"));
     await transactions;
