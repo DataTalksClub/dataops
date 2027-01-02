@@ -30,23 +30,33 @@ export async function mountInvoiceList(host, context, { onInvoicesChanged } = {}
     <div data-invoice-list><p class="invoice-list__status" role="status">Loading invoices…</p></div>
     <div class="invoice-list__foot" data-invoice-foot></div>`;
   const list = host.querySelector("[data-invoice-list]");
+  const count = host.querySelector("[data-invoice-count]");
+  const foot = host.querySelector("[data-invoice-foot]");
+  let generation = 0;
   async function refresh() {
-    const [queue, readiness] = await Promise.allSettled([api(), api("/readiness")]);
-    if (host.isConnected === false) return;
-    if (queue.status === "fulfilled") {
-      const items = queue.value.items || [];
+    const mine = ++generation;
+    const current = () => mine === generation && host.isConnected !== false;
+    count.textContent = "";
+    list.innerHTML = '<p class="invoice-list__status" role="status">Loading invoices…</p>';
+    foot.innerHTML = '<p class="invoice-list__status" role="status">Checking publication readiness…</p>';
+    const queue = api().then((result) => {
+      if (!current()) return;
+      const items = result.items || [];
       list.innerHTML = invoiceListMarkup(items, escapeHtml);
       const waiting = items.filter((item) => item.status === "pending").length;
-      host.querySelector("[data-invoice-count]").textContent = items.length ? `${waiting} to review` : "";
+      count.textContent = items.length ? `${waiting} to review` : "";
       onInvoicesChanged?.(items);
-    } else {
+    }, (error) => {
+      if (!current()) return;
       list.innerHTML = `<div class="invoice-list__status" role="alert"><p>The invoices could not be loaded: ${
-        escapeHtml(queue.reason.message)}</p></div>`;
-    }
-    host.querySelector("[data-invoice-foot]").innerHTML = invoiceReadinessMarkup(
-      readiness.status === "fulfilled" ? readiness.value : { error: readiness.reason.message },
-      escapeHtml,
-    );
+        escapeHtml(error?.message || "request failed")}</p></div>`;
+    });
+    const readiness = api("/readiness").then((result) => {
+      if (current()) foot.innerHTML = invoiceReadinessMarkup(result, escapeHtml);
+    }, (error) => {
+      if (current()) foot.innerHTML = invoiceReadinessMarkup({ error: error?.message || "request failed" }, escapeHtml);
+    });
+    await Promise.all([queue, readiness]);
   }
   // A row is a link to the invoice's page; the page returns here.
   list.addEventListener("click", (event) => {
