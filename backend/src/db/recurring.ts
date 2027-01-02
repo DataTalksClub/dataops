@@ -246,33 +246,25 @@ async function recordRecurringRun(
   );
 }
 
-/**
- * List every live recurring config; deleted schedules' tombstones are left out.
- */
+/** List every live recurring config; deleted schedules' tombstones are left out. */
 async function listRecurringConfigs(client: DynamoDBDocumentClient): Promise<RecurringConfig[]> {
+  // The PostgreSQL adapter can push this prefix into storage for a fully
+  // drained scan. Keep the other predicates out of the scan expression.
   const items = await scanAllSegments(client, {
     TableName: TABLE_TASKS,
-    FilterExpression: 'begins_with(PK, :prefix) AND attribute_not_exists(deletedAt)',
+    FilterExpression: 'begins_with(#dataopsPartition, :prefix)',
+    ExpressionAttributeNames: { '#dataopsPartition': 'PK' },
     ExpressionAttributeValues: { ':prefix': 'RECURRING#' },
   });
-
-  return items.map((item) => cleanItem(item as Record<string, unknown>) as RecurringConfig);
+  return items.filter((item) => !Object.hasOwn(item, 'deletedAt'))
+    .map((item) => cleanItem(item) as RecurringConfig);
 }
 
 /**
  * List only enabled recurring configs.
  */
 async function listEnabledRecurringConfigs(client: DynamoDBDocumentClient): Promise<RecurringConfig[]> {
-  const items = await scanAllSegments(client, {
-    TableName: TABLE_TASKS,
-    FilterExpression: 'begins_with(PK, :prefix) AND enabled = :enabled AND attribute_not_exists(deletedAt)',
-    ExpressionAttributeValues: {
-      ':prefix': 'RECURRING#',
-      ':enabled': true,
-    },
-  });
-
-  return items.map((item) => cleanItem(item as Record<string, unknown>) as RecurringConfig);
+  return (await listRecurringConfigs(client)).filter((config) => config.enabled === true);
 }
 
 /**
