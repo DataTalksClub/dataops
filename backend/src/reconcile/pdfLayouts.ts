@@ -208,7 +208,6 @@ export function parseFinomPdfText(text: string): PdfParsedStatement {
 // ---------------------------------------------------------------------------
 // Revolut Business
 
-const REVOLUT_HEADER = "Date (UTC) | Description | Money out | Money in | Balance";
 const REVOLUT_LAYOUT = "Revolut Business account statement (per-wallet sections)";
 const REVOLUT_DATE_LINE = /^(\d{1,2} [A-Z][a-z]{2} \d{4})\s{3,}([A-Z]{3})(?:\s{3,}(.*))?$/;
 const REVOLUT_MONEY = /^([-+]\s?)?([€$£]|[A-Z]{3} ?)(\d{1,3}(?:[ ,]\d{3})*\.\d{2})$/;
@@ -260,7 +259,11 @@ export function parseRevolutPdfText(text: string): PdfParsedStatement {
     throw new ParseError("unrecognized revolut PDF statement layout: Revolut Bank UAB issuer and \"Balance summary\" not found");
   }
   const generated = text.match(/Generated on the ([^\n\r]+)/)?.[1]?.trim();
-  const issueDate = generated ? parseStatementDate(generated) : undefined;
+  // Revolut prints UTC either on the issue date or on the transaction date column.
+  const utcDate = generated?.match(/^(\d{1,2} [A-Za-z]+ \d{4}) \(UTC\)$/)?.[1];
+  const issueDate = generated ? parseStatementDate(utcDate ?? generated) : undefined;
+  const header = utcDate ? "Date | Description | Money out | Money in | Balance"
+    : "Date (UTC) | Description | Money out | Money in | Balance";
   const sections: RevolutSection[] = [];
   let section: RevolutSection | null = null;
   let inTable = false;
@@ -294,7 +297,7 @@ export function parseRevolutPdfText(text: string): PdfParsedStatement {
     if (inTable) {
       if (trimmed === "Transaction types") { inTable = false; continue; }
       if (REVOLUT_NO_ROWS.test(trimmed)) { section.empty = true; continue; }
-      if (headerKey(trimmed) === REVOLUT_HEADER) continue;
+      if (headerKey(trimmed) === header) continue;
       if (section.empty) {
         if (REVOLUT_DATE_LINE.test(trimmed)) {
           throw new ParseError(`revolut PDF statement: the ${section.wallet} section says it has no transactions but lists some`);
@@ -311,7 +314,7 @@ export function parseRevolutPdfText(text: string): PdfParsedStatement {
       block.pieces.push(...parts);
       continue;
     }
-    if (headerKey(trimmed) === REVOLUT_HEADER) {
+    if (headerKey(trimmed) === header) {
       if (!section.currency) throw new ParseError(`unrecognized revolut PDF statement layout: the ${section.wallet} section has no Currency line`);
       section.sawHeader = true;
       inTable = true;
@@ -339,7 +342,7 @@ export function parseRevolutPdfText(text: string): PdfParsedStatement {
   for (const current of sections) {
     const name = current.wallet;
     if (!current.sawHeader) {
-      throw new ParseError(`unrecognized revolut PDF statement layout: the ${name} section has no "${REVOLUT_HEADER}" header`);
+      throw new ParseError(`unrecognized revolut PDF statement layout: the ${name} section has no "${header}" header`);
     }
     const { currency, opening, moneyIn, moneyOut, closing, period } = current;
     if (!currency || !opening || !moneyIn || !moneyOut || !closing || !period) {

@@ -235,6 +235,28 @@ describe('parseFinomPdfText', () => {
 });
 
 describe('parseRevolutPdfText', () => {
+  it('reads UTC on the generation date instead of the Date column in a Revolut Business PDF', () => {
+    const text = `${REVOLUT_CHROME('1/1')}
+Account name   Euro
+Currency   EUR
+Account statement
+Generated on the 2 January 2027 (UTC)
+Balance summary
+Opening balance   €100.00
+Money in   €0.00
+Money out   - €10.00
+Closing balance   €90.00
+Transactions from 1 December 2026 to 31 December 2026
+Date   Description   Money out   Money in   Balance
+31 Dec 2026   CAR   Example shop   €10.00   €90.00
+Transaction types`;
+    const parsed = parseRevolutPdfText(text);
+    assert.equal(parsed.issueDate, '2027-01-02');
+    assert.deepEqual(parsed.rows.map(row => row.date), ['2026-12-31']);
+    assert.throws(() => parseRevolutPdfText(text.replace(' (UTC)', '')), /header/);
+    assert.throws(() => parseRevolutPdfText(text.replace('(UTC)', '(CET)')), /unreadable date/);
+  });
+
   it('reads one section per wallet with signs from the running balance', () => {
     const parsed = parseRevolutPdfText(REVOLUT_TWO_WALLETS);
     assert.deepEqual(parsed.period, { from: '2026-04-01', to: '2026-04-30' });
