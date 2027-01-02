@@ -289,12 +289,14 @@ function fieldError(input, message) {
 
 let fieldRowCount = 0;
 
-function fieldRow(list, fieldName = '', { removable = true } = {}) {
+function fieldRow(list, fieldName = '', kind = 'create') {
   fieldRowCount += 1;
   const n = fieldRowCount;
+  const existing = kind === 'existing';
   const key = el('input', {
     class: 'dk-input sv-mono', id: `sv-key-${n}`, 'data-role': 'key', value: fieldName, placeholder: 'api_key',
     autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: '64', required: '',
+    ...(existing ? { readonly: '' } : {}),
   });
   const value = el('input', {
     class: 'dk-input sv-mono', id: `sv-val-${n}`, 'data-role': 'value', type: $('sv-show')?.checked ? 'text' : 'password',
@@ -302,10 +304,13 @@ function fieldRow(list, fieldName = '', { removable = true } = {}) {
     'data-1p-ignore': '', 'data-lpignore': 'true',
   });
   const row = el('li', { class: 'sv-field-row' }, [
-    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: key.id, text: 'Field' }), key]),
-    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: value.id, text: 'Value' }), value]),
+    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: key.id, text: kind === 'new' ? 'New field name' : 'Field' }), key]),
+    el('div', { class: 'sv-control' }, [
+      el('label', { class: 'dk-label', for: value.id, text: existing ? 'Replacement value' : kind === 'new' ? 'New field value' : 'Value' }),
+      value,
+    ]),
   ]);
-  if (removable) {
+  if (!existing) {
     row.append(el('button', {
       class: 'dk-button dk-button--secondary dk-button--sm sv-field-row__remove', type: 'button', text: 'Remove',
       'aria-label': 'Remove this field',
@@ -339,6 +344,10 @@ function renderEditor() {
   }) : null;
   const list = el('ul', { class: 'sv-field-rows' });
   const show = el('input', { type: 'checkbox', id: 'sv-show' });
+  const addField = el('button', {
+    class: 'dk-button dk-button--secondary dk-button--sm', type: 'button', text: 'Add field',
+    onclick: () => fieldRow(list, '', creating ? 'create' : 'new').querySelector('input').focus(),
+  });
   show.addEventListener('change', () => {
     for (const input of list.querySelectorAll('input[data-role="value"]')) input.type = show.checked ? 'text' : 'password';
   });
@@ -351,10 +360,14 @@ function renderEditor() {
     ]) : null,
     el('fieldset', { class: 'sv-fieldset' }, [
       el('legend', { class: 'dk-label', text: 'Fields' }),
-      creating ? null : el('p', { class: 'dk-hint sv-fieldset__hint', text: 'Fill in only the values you want to change. A field left empty keeps its current value.' }),
+      creating ? null : el('p', {
+        class: 'dk-hint sv-fieldset__hint',
+        text: 'Use Add field to enter a new name and value. Leave replacement boxes empty to keep existing values.',
+      }),
+      creating ? null : addField,
       list,
       el('div', { class: 'sv-cluster' }, [
-        el('button', { class: 'dk-button dk-button--secondary dk-button--sm', type: 'button', text: 'Add field', onclick: () => fieldRow(list).querySelector('input').focus() }),
+        creating ? addField : null,
         el('label', { class: 'dk-check sv-show' }, [show, el('span', { text: 'Show values' })]),
       ]),
     ]),
@@ -364,15 +377,16 @@ function renderEditor() {
       el('button', { class: 'dk-button dk-button--secondary', type: 'button', text: 'Cancel', onclick: closeEditor }),
     ]),
   ]);
-  if (existing.length) for (const field of existing) fieldRow(list, field, { removable: false });
-  else fieldRow(list, creating ? 'api_key' : '');
+  if (creating) fieldRow(list, 'api_key');
+  else for (const field of existing) fieldRow(list, field, 'existing');
+  if (!creating && !existing.length) fieldRow(list, '', 'new');
   syncRemoveButtons(list);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     errors.replaceChildren();
     const name = creating ? nameInput.value.trim() : editor.name;
-    const fields = collectFields(form, nameInput);
+    const fields = collectFields(form, nameInput, existing);
     if (!fields) return;
     if (state.busy) return;
     state.busy = true;
@@ -399,16 +413,12 @@ function renderEditor() {
       el('h2', { class: 'sv-section__title', id: 'sv-editor-title', text: creating ? 'Add a secret' : `Update ${editor.name}` }),
       el('p', { class: 'sv-note', text: 'Saved to the same encrypted store as dataops secrets set. Values are never shown after saving.' }),
     ]),
-    creating || !existing.length ? null : el('div', { class: 'sv-cluster', 'aria-label': 'Current fields' }, [
-      el('span', { class: 'sv-note', text: 'Current fields' }),
-      ...existing.map((field) => el('span', { class: 'dk-chip sv-mono', text: field })),
-    ]),
     form,
   ]));
 }
 
 /** Read and check the form; marks the first problems and returns null. */
-function collectFields(form, nameInput) {
+function collectFields(form, nameInput, existing) {
   let ok = true;
   if (nameInput) {
     const name = nameInput.value.trim();
@@ -419,8 +429,9 @@ function collectFields(form, nameInput) {
     fieldError(nameInput, message);
     if (message) ok = false;
   }
-  const fields = {};
-  let filled = 0;
+  const fields = Object.create(null);
+  const existingNames = new Set(existing);
+  const newNames = new Set();
   for (const row of form.querySelectorAll('.sv-field-row')) {
     const key = row.querySelector('input[data-role="key"]');
     const value = row.querySelector('input[data-role="value"]');
@@ -428,15 +439,17 @@ function collectFields(form, nameInput) {
     let keyMessage = '';
     if (!field && value.value) keyMessage = 'Name this field, for example api_key.';
     else if (field && !FIELD_KEY.test(field)) keyMessage = 'Start with a letter; then letters, digits, dots, dashes or underscores.';
-    else if (field && field in fields) keyMessage = 'This field is listed twice.';
+    else if (!key.readOnly && existingNames.has(field)) keyMessage = 'That field already exists. Enter a replacement in its existing row to update it.';
+    else if (newNames.has(field)) keyMessage = 'This field is listed twice.';
     fieldError(key, keyMessage);
-    fieldError(value, '');
-    if (keyMessage) { ok = false; continue; }
+    const valueMessage = !nameInput && !key.readOnly && field && !value.value ? 'Enter a value for this new field.' : '';
+    fieldError(value, valueMessage);
+    if (keyMessage || valueMessage) { ok = false; continue; }
+    if (!key.readOnly && field) newNames.add(field);
     if (!field || !value.value) continue;
     fields[field] = value.value;
-    filled += 1;
   }
-  if (filled === 0) {
+  if (ok && Object.keys(fields).length === 0) {
     const first = form.querySelector('.sv-field-row input[data-role="value"]');
     fieldError(first, 'Enter at least one value to save.');
     ok = false;

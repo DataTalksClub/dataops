@@ -18,6 +18,7 @@ const DESKTOP = { width: 1280, height: 900 };
 const WEB_SECRET = 'test.web-form-demo';
 const WEB_PLACEHOLDER = 'placeholder-web-created-77';
 const WEB_UPDATED = 'placeholder-web-updated-78';
+const WEB_SECOND_FIELD = 'placeholder-web-second-field-79';
 
 let server;
 let origin;
@@ -137,7 +138,7 @@ test.describe('secret viewer on a phone', () => {
     await page.goto('/secrets/test%2Eviewer-demo/');
     await expect(page.getByRole('heading', { name: `Update ${SECRET}` })).toBeVisible();
     await expect(page.getByLabel('Field', { exact: true })).toHaveValue('value');
-    await expect(page.getByLabel('Value', { exact: true })).toBeEmpty();
+    await expect(page.getByLabel('Replacement value', { exact: true })).toBeEmpty();
     await expect(page.locator('[data-secret]')).toHaveCount(1);
     await expect(page.getByRole('button', { name: `Reveal ${SECRET}`, exact: true })).toBeVisible();
     await expect(page.getByRole('searchbox')).toBeHidden();
@@ -236,17 +237,45 @@ test.describe('secret viewer on a phone', () => {
     const cliRead = await context.request.get(`/api/secrets/${WEB_SECRET}`);
     expect((await cliRead.json()).secret.fields).toEqual({ api_key: WEB_PLACEHOLDER });
 
-    // Update a field on it; the other fields would stay.
+    // Add a second field without replacing the first value.
     await page.getByRole('link', { name: WEB_SECRET, exact: true }).click();
     await expect(page).toHaveURL(`${origin}/secrets/${WEB_SECRET}`);
     await expect(page.getByRole('heading', { name: `Update ${WEB_SECRET}` })).toBeVisible();
     await expect(page.getByLabel('Field', { exact: true })).toHaveValue('api_key');
-    await page.getByLabel('Value', { exact: true }).fill(WEB_UPDATED);
+    await expect(page.getByLabel('Field', { exact: true })).not.toBeEditable();
+    await expect(page.getByLabel('Replacement value', { exact: true })).toBeEmpty();
+    await page.getByRole('button', { name: 'Add field' }).click();
+    const newName = page.getByLabel('New field name');
+    const newValue = page.getByLabel('New field value');
+    await expect(newName).toBeFocused();
+    await newName.fill('client_id');
+    await page.getByRole('button', { name: 'Save with passkey' }).click();
+    await expect(page.getByText('Enter a value for this new field.')).toBeVisible();
+    await newName.fill('api_key');
+    await newValue.fill(WEB_SECOND_FIELD);
+    await page.getByRole('button', { name: 'Save with passkey' }).click();
+    await expect(page.getByText('That field already exists.', { exact: false })).toBeVisible();
+    await newName.fill('client_id');
+    const addedField = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/write'));
+    await page.getByRole('button', { name: 'Save with passkey' }).click();
+    const addedFieldResponse = await addedField;
+    expect(addedFieldResponse.status()).toBe(200);
+    expect((await addedFieldResponse.json()).secret.written).toEqual(['client_id']);
+    await expect(page.getByText(`Updated ${WEB_SECRET}: client_id.`)).toBeVisible();
+    expect((await (await context.request.get(`/api/secrets/${WEB_SECRET}`)).json()).secret.fields)
+      .toEqual({ api_key: WEB_PLACEHOLDER, client_id: WEB_SECOND_FIELD });
+
+    // Reopen the linked form and edit only the original field.
+    await page.reload();
+    await expect(page.getByRole('heading', { name: `Update ${WEB_SECRET}` })).toBeVisible();
+    const originalField = page.locator('.sv-field-row').filter({ has: page.locator('input[data-role="key"][value="api_key"]') });
+    await originalField.getByLabel('Replacement value', { exact: true }).fill(WEB_UPDATED);
     await shot(page, '360-06-update-form');
     await page.getByRole('button', { name: 'Save with passkey' }).click();
     await expect(page.getByText(`Updated ${WEB_SECRET}: api_key.`)).toBeVisible();
     expect(await page.content()).not.toContain(WEB_UPDATED);
-    expect((await (await context.request.get(`/api/secrets/${WEB_SECRET}`)).json()).secret.fields).toEqual({ api_key: WEB_UPDATED });
+    expect((await (await context.request.get(`/api/secrets/${WEB_SECRET}`)).json()).secret.fields)
+      .toEqual({ api_key: WEB_UPDATED, client_id: WEB_SECOND_FIELD });
 
     // Desktop width for the design review.
     await page.getByRole('link', { name: 'All secrets' }).click();
