@@ -22,7 +22,7 @@ import {
   type StatementAccount,
   type StatementPeriod,
 } from "./parsers";
-import { detectPdfStatementAccount, parseFixedPdfText } from "./pdfLayouts";
+import { detectPdfStatementAccount, parseFinomPdfText, parseRevolutPdfText } from "./pdfLayouts";
 import type { StatementRecord } from "./service";
 import { prepareStatementImport, StatementIdentityReviewError, type StatementImportOptions } from "./statementImport";
 import { buildMonths, monthSummary } from "./monthService";
@@ -128,14 +128,14 @@ export async function recognizeStatement(bytes: Buffer, contentType: string, opt
     catch (error) { throw pdfFailure(error, "", options.filename); }
     const account = detectPdfStatementAccount(text);
     if (!account) {
-      const message = "PDF is not a recognized Finom, Revolut or N26 statement";
+      const message = "PDF is not a recognized Finom or Revolut statement";
       throw new UnrecognizedStatementError(pdfFailure(message, text, options.filename).message);
     }
     if (options.expectedAccount && account !== options.expectedAccount) {
       throw pdfFailure(`PDF contains a ${account} statement, not the selected ${options.expectedAccount} account`, text, options.filename);
     }
     try {
-      const parsed = parseFixedPdfText(account, text);
+      const parsed = account === "finom" ? parseFinomPdfText(text) : parseRevolutPdfText(text);
       if (!parsed.rows.length) throw new ParseError("PDF statement parsed zero transaction rows");
       return { account, layout: `${account} PDF statement`, parsed };
     } catch (error) {
@@ -203,9 +203,7 @@ async function importEmailStatement(
   options: { currency?: string } & StatementImportOptions = {},
 ): Promise<ImportedStatement> {
   const recognized = await recognizeStatement(bytes, source.contentType, options);
-  // Only an explicit upload/import should put a personal N26 statement into business reconciliation.
-  const preview = recognized.account === "n26" ? { ...options, preview: true } : options;
-  return storeParsedStatement(client, source, recognized.account, recognized.layout, recognized.parsed, preview);
+  return storeParsedStatement(client, source, recognized.account, recognized.layout, recognized.parsed, options);
 }
 
 let s3 = new S3Client({});

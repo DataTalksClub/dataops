@@ -1,10 +1,10 @@
 /**
- * Fixed-layout parsers for the monthly PDF statements Finom, Revolut
- * Business and N26 issue, read from the text pdfText lays out. Each layout is
+ * Fixed-layout parsers for the monthly PDF statements Finom and Revolut
+ * Business issue, read from the text pdfText lays out. Each layout is
  * recognised by its exact column header line and its issuer markers; a
  * statement that does not carry them is refused rather than guessed at.
  *
- * The banks print the opening and closing balance, so every parse is
+ * Both banks print the opening and closing balance, so every parse is
  * checked against the statement's own totals: opening + movements must equal
  * closing (and, for Revolut, the printed money in / money out). A statement
  * that does not reconcile throws, because a silently dropped or mis-signed
@@ -66,110 +66,12 @@ const FINOM_TITLE = /^.*\s{3,}STATEMENT(?:\s+OF\s+ACCOUNT)?\s*$|\sStatement of a
 const REVOLUT_ENTITY = /^© \d{4} Revolut Bank UAB\b/m;
 const REVOLUT_SUMMARY = /^Balance summary\s*$/m;
 
-const N26_ACCOUNT = /^IBAN: (DE\d{20}) • BIC: NTSBDEB1(?:XXX)?$/;
-const N26_TITLE = /^Kontoauszug Nr\. \d{1,2}\/\d{4}$/;
-const N26_HEADER = "Beschreibung | Verbuchungsdatum | Betrag";
-type PdfAccount = "finom" | "revolut" | "n26";
-
-/** Require one unambiguous issuer, independently of the filename. */
-export function detectPdfStatementAccount(text: string): PdfAccount | null {
-  const matches: PdfAccount[] = [];
-  if (FINOM_ENTITY.test(text) && FINOM_TITLE.test(text)) matches.push("finom");
-  if (REVOLUT_ENTITY.test(text) && REVOLUT_SUMMARY.test(text)) matches.push("revolut");
-  const content = lines(text).map(line => line.trim());
-  if (content.some(line => N26_ACCOUNT.test(line)) && content.some(line => N26_TITLE.test(line))
-      && content.some(line => headerKey(line) === N26_HEADER)) matches.push("n26");
-  return matches.length === 1 ? matches[0] : null;
-}
-
-export function parseFixedPdfText(account: PdfAccount, text: string): PdfParsedStatement {
-  return { finom: parseFinomPdfText, revolut: parseRevolutPdfText, n26: parseN26PdfText }[account](text);
-}
-
-// German N26 Kontoauszug. The value date ends the description, while the
-// booking date and signed amount occupy the next line in pdfText order.
-function parseN26PdfText(text: string): PdfParsedStatement {
-  const content = lines(text).map(line => line.trim());
-  const pages = content.flatMap((line, index) => {
-    const page = content[index - 3] === "Erstellt am" && line.match(/^(\d+) \/ (\d+)$/);
-    return page ? [{ index, number: Number(page[1]), count: Number(page[2]) }] : [];
-  });
-  const fail = (reason: string): never => { throw new ParseError(`N26 PDF: ${reason}`); };
-  if (!pages.length) fail("missing page numbers");
-  const first = pages[0].index;
-  const fingerprint = accountFingerprint(content[first - 4]?.match(N26_ACCOUNT)?.[1]);
-  if (!fingerprint) return fail("missing account header");
-  const issueDate = parseStatementDate(content[first - 2]);
-  const number = content[first - 1]?.match(/^Nr\. (\d{1,2}\/\d{4})$/)?.[1];
-  if (!number) fail("missing statement number");
-  const rows: StatementRow[] = [];
-  let period: StatementPeriod | undefined;
-  let summary: string[] | undefined;
-  const money = (value: string) => {
-    if (!/^[+-](?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}€$/.test(value)) fail("invalid EUR amount");
-    return parseAmount(value);
-  };
-  for (const [i, page] of pages.entries()) {
-    const n = page.index;
-    if (page.number !== i + 1 || page.count !== pages.length) fail("missing or repeated page");
-    if (content[n - 4] !== content[first - 4] || content[n - 3] !== "Erstellt am"
-        || content[n - 2] !== content[first - 2] || content[n - 1] !== content[first - 1]) fail("inconsistent page header");
-    const start = n + 1;
-    const isTable = headerKey(content[start] || "") === N26_HEADER;
-    const isSummary = content[start] === "Beschreibung";
-    if (!isTable && !isSummary) {
-      if (!summary) fail("unexpected page before summary");
-      continue;
-    }
-    const title = isTable ? "Kontoauszug" : "Zusammenfassung";
-    const footer = content.indexOf(`${title} Nr. ${number}`, start);
-    if (footer < start || footer >= (pages[i + 1]?.index ?? content.length)) fail("missing page footer");
-    const range = content[footer + 1]?.match(/^(\d{2}\.\d{2}\.\d{4}) bis (\d{2}\.\d{2}\.\d{4})$/);
-    if (!range) return fail("missing period");
-    const from = parseStatementDate(range[1]), to = parseStatementDate(range[2]);
-    if (from > to || (period && (period.from !== from || period.to !== to))) fail("inconsistent period");
-    period = { from, to };
-    if (summary) fail("unexpected data after summary");
-    const body = content.slice(start + 1, footer);
-    if (isSummary) {
-      const labels = ["Dein alter Kontostand", "Ausgehende Transaktionen", "Einkommende Transaktionen", "Dein neuer Kontostand"];
-      if (body.length !== labels.length) fail("incomplete summary");
-      summary = labels.map((label, index) => {
-        const parts = cells(body[index]);
-        if (parts.length !== 2 || parts[0] !== label) fail("unexpected summary label");
-        return money(parts[1]);
-      });
-      continue;
-    }
-    const description: string[] = [];
-    for (let j = 0; j < body.length; j++) {
-      const valueDate = body[j].match(/^Wertstellung (\d{2}\.\d{2}\.\d{4})$/);
-      if (!valueDate) {
-        if (/^Wertstellung\b|^\d{2}\.\d{2}\.\d{4}\s{3}/.test(body[j])) fail("invalid booking block");
-        if (!body[j].startsWith("IBAN:")) description.push(body[j]);
-        continue;
-      }
-      parseStatementDate(valueDate[1]);
-      const booking = cells(body[++j] || "");
-      if (!description.length || booking.length !== 2 || !/^\d{2}\.\d{2}\.\d{4}$/.test(booking[0])) fail("incomplete booking");
-      const date = parseStatementDate(booking[0]);
-      if (date < from || date > to) fail("booking outside period");
-      rows.push({ date, amount: money(booking[1]), currency: "EUR", counterparty: description[0],
-        ...(description.length > 1 ? { reference: description.slice(1).join(" ") } : {}) });
-      description.length = 0;
-    }
-    if (description.length) fail("incomplete booking at page end");
-  }
-  if (!period || !summary || !rows.length) return fail("missing statement data");
-  const [opening, outgoing, incoming, closing] = summary;
-  const amounts = rows.map(row => cents(row.amount));
-  const debit = amounts.reduce((sum, amount) => sum + Math.min(amount, 0), 0);
-  const credit = amounts.reduce((sum, amount) => sum + Math.max(amount, 0), 0);
-  if (debit !== cents(outgoing) || credit !== cents(incoming) || cents(opening) + debit + credit !== cents(closing))
-    fail("movements do not reconcile with printed totals");
-  return { layout: "N26 Kontoauszug", issueDate, period, rows, warnings: [], bankAccounts: { "main|EUR": fingerprint },
-    openingBalances: [{ currency: "EUR", amount: opening, asOf: period.from }],
-    balances: [{ currency: "EUR", amount: closing, asOf: period.to }] };
+/** Which bank issued a PDF statement, from its issuer markers. Null when neither (or both) match. */
+export function detectPdfStatementAccount(text: string): "finom" | "revolut" | null {
+  const finom = FINOM_ENTITY.test(text) && FINOM_TITLE.test(text);
+  const revolut = REVOLUT_ENTITY.test(text) && REVOLUT_SUMMARY.test(text);
+  if (finom === revolut) return null;
+  return finom ? "finom" : "revolut";
 }
 
 // ---------------------------------------------------------------------------

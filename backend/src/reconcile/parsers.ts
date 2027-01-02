@@ -6,7 +6,7 @@
  */
 import { pdfText } from "../invoices/extract";
 
-export const STATEMENT_ACCOUNTS = ["revolut", "finom", "n26", "mercury", "merchant"] as const;
+export const STATEMENT_ACCOUNTS = ["revolut", "finom", "mercury", "merchant"] as const;
 export type StatementAccount = (typeof STATEMENT_ACCOUNTS)[number];
 
 /** Currency assumed when a statement has no currency column (Finom exports one wallet per file). */
@@ -568,10 +568,10 @@ export async function parseStatement(contentType: string, bytes: Buffer, account
   const type = contentType.split(";")[0].trim().toLowerCase();
   if (type === "application/pdf" || bytes.subarray(0, 5).toString("ascii") === "%PDF-") {
     const text = await pdfText(bytes);
-    // Use the same fixed PDF layouts as statement intake.
-    if (account === "finom" || account === "revolut" || account === "n26") {
+    // Finom and Revolut PDFs have fixed layouts too; other banks keep the block heuristic.
+    if (account === "finom" || account === "revolut") {
       const layouts = await import("./pdfLayouts");
-      return layouts.parseFixedPdfText(account, text);
+      return account === "finom" ? layouts.parseFinomPdfText(text) : layouts.parseRevolutPdfText(text);
     }
     return parseStatementPdfText(text, options.currency || DEFAULT_CURRENCY[account]);
   }
