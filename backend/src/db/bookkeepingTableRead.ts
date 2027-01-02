@@ -89,7 +89,11 @@ export async function scanBookkeepingRows(client: DynamoDBDocumentClient, prefix
     const page = await client.send(new ScanCommand({
       TableName: TABLE_BOOKKEEPING,
       ...(consistentRead ? { ConsistentRead: true } : {}),
-      FilterExpression: Object.keys(prefixes).map((name) => `begins_with(PK, ${name})`).join(' OR '),
+      // These list reads drain every page and do not consume ScannedCount.
+      // The local adapter uses the alias to filter before paging; DynamoDB
+      // treats it as an ordinary attribute name.
+      FilterExpression: Object.keys(prefixes).map((name) => `begins_with(#dataopsPartition, ${name})`).join(' OR '),
+      ExpressionAttributeNames: { '#dataopsPartition': 'PK' },
       ExpressionAttributeValues: { ...prefixes },
       ExclusiveStartKey,
     }));
