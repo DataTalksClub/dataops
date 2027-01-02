@@ -169,8 +169,10 @@ export async function handleBookkeepingReviewRoutes(
     const id = decodeURIComponent(record[1]);
     const item = await getBookkeepingItem(client, "bookkeeping", id);
     if (!item) return json(404, { error: "Not found" });
-    const sponsorDealId = item.sponsorDealId || await transactionSponsorDeal(client, id);
-    const context = await transactionRecordContext(client, item);
+    const [sponsorDealId, context] = await Promise.all([
+      item.sponsorDealId || transactionSponsorDeal(client, id),
+      transactionRecordContext(client, item),
+    ]);
     return json(200, {
       ...context,
       transaction: bookkeepingTransactionView(sponsorDealId ? { ...item, sponsorDealId } : item),

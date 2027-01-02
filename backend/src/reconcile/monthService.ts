@@ -33,6 +33,7 @@ import {
   EXCEPTION_POLICIES,
   exceptionDigest,
   isVerifiedBankMatch,
+  matchesPendingEmailInvoice,
   pairAll,
   withInvoiceCandidates,
   type BankTx,
@@ -595,9 +596,19 @@ export function receivedInvoiceDocumentsFrom(
   return out;
 }
 
-async function listPendingEmailInvoices(client: DynamoDBDocumentClient, allInvoices?: Invoice[]): Promise<PendingEmailInvoice[]> {
-  const pending = (allInvoices || await listInvoices(client)).filter((invoice) => invoice.status === "pending"
-    && Array.isArray(invoice.source?.intakeItemIds) && invoice.source.intakeItemIds.length > 0);
+async function listPendingEmailInvoices(
+  client: DynamoDBDocumentClient,
+  allInvoices: Invoice[],
+  scope?: { bank: BankTx[]; dateLagDays: number },
+): Promise<PendingEmailInvoice[]> {
+  const pending = allInvoices.filter((invoice) => {
+    if (invoice.status !== "pending" || !Array.isArray(invoice.source?.intakeItemIds) || !invoice.source.intakeItemIds.length) return false;
+    if (!scope) return true;
+    if (!scope.bank.length) return false;
+    // Undated drafts may use the arrival date, which is on the intake item.
+    if (!invoice.fields?.transactionDate && !invoice.fields?.paidDate) return true;
+    return scope.bank.some((row) => matchesPendingEmailInvoice(row, { fields: invoice.fields }, scope.dateLagDays));
+  });
   const candidates = await Promise.all(pending.map(async (invoice) => {
     const intake = await getIntakeItem(client, invoice.source.intakeItemIds[0]);
     if (!intake || !isInvoiceIntakeRoute(intake.metadata?.recipientRoute)) return null;
@@ -620,17 +631,22 @@ type SnapshotInputs = {
   invoices?: Awaited<ReturnType<typeof listInvoices>>;
 };
 export type SnapshotPreload = { [K in keyof SnapshotInputs]: SnapshotInputs[K] | Promise<NonNullable<SnapshotInputs[K]>> };
+type SnapshotOptions = {
+  preloaded?: SnapshotPreload;
+  includePendingEmailInvoices?: boolean;
+  pendingEmailInvoicePeriods?: readonly string[];
+};
 
 export async function snapshot(
   client: DynamoDBDocumentClient,
-  options: { preloaded?: SnapshotPreload; includePendingEmailInvoices?: boolean } = {},
+  options: SnapshotOptions = {},
 ): Promise<Snapshot> {
   return withBookkeepingReadSnapshot(() => readSnapshot(client, options));
 }
 
 async function readSnapshot(
   client: DynamoDBDocumentClient,
-  options: { preloaded?: SnapshotPreload; includePendingEmailInvoices?: boolean },
+  options: SnapshotOptions,
 ): Promise<Snapshot> {
   const preloaded = options.preloaded || {};
   // Statements, transactions, links, documents, invoices and months all live
@@ -648,13 +664,21 @@ async function readSnapshot(
     listMonths(client),
     getConfig(client),
   ]));
-  const pendingEmailInvoices = options.includePendingEmailInvoices === false ? [] : await timed("intake", () => listPendingEmailInvoices(client, invoices));
+  const bank = bankRowsFrom(statements);
+  const pendingPeriods = options.pendingEmailInvoicePeriods;
+  const pendingScope = pendingPeriods && {
+    bank: bank.filter((row) => pendingPeriods.includes(row.date.slice(0, 7))),
+    dateLagDays: config.tolerances.dateLagDays,
+  };
+  const pendingEmailInvoices = options.includePendingEmailInvoices === false
+    ? []
+    : await timed("intake", () => listPendingEmailInvoices(client, invoices, pendingScope));
   return timedSync("derive", () => {
     const baseLedger = ledgerRowsFrom(transactions, links);
     const issuedInvoices = issuedInvoicesFrom(financeRaw, deals, organizations, transactions);
     const receivedInvoiceDocuments = receivedInvoiceDocumentsFrom(documents, invoices, transactions, links);
     return {
-      bank: bankRowsFrom(statements),
+      bank,
       ledger: withInvoiceCandidates(baseLedger, { issuedInvoices, receivedInvoiceDocuments, tolerances: config.tolerances }),
       issuedInvoices,
       receivedInvoiceDocuments,
@@ -684,9 +708,8 @@ function unresolvedCloseRows(table: MonthTable, dispositions: Record<string, Inv
   return closeBlockers(table).filter((row) => !validUnpaidDisposition(row, dispositions[row.id], table.period));
 }
 
-function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pairAll>, decisions: ManualDecisions): MonthView {
-  const record = data.months.get(period) || emptyMonth(period);
-  const table = buildMonthTable({
+function monthTableFor(period: string, data: Snapshot, pairing: ReturnType<typeof pairAll>, decisions: ManualDecisions) {
+  return buildMonthTable({
     period,
     bank: data.bank,
     ledger: data.ledger,
@@ -699,6 +722,11 @@ function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pair
     pairing,
     withdrawalDestinations: data.config.withdrawalDestinations,
   });
+}
+
+function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pairAll>, decisions: ManualDecisions): MonthView {
+  const record = data.months.get(period) || emptyMonth(period);
+  const table = monthTableFor(period, data, pairing, decisions);
   const digest = exceptionDigest(table);
   return {
     ...table,
@@ -739,7 +767,7 @@ function accountantExcluded(row: MonthRow) {
     || Boolean(row.ledger && !isAccountantReportRowIncluded({ ...row.ledger, entryType: Number(row.amount) < 0 ? "expense" : "income" }));
 }
 
-function reviewStateFor(view: MonthView, data: Snapshot, alsoTransactionIds?: ReadonlySet<string>): MonthReviewState {
+function reviewStateFor(view: Pick<MonthView, "period" | "rows" | "invoiceDispositions">, data: Snapshot, alsoTransactionIds?: ReadonlySet<string>): MonthReviewState {
   return monthReviewState({
     period: view.period,
     transactions: data.transactions,
@@ -802,8 +830,12 @@ export async function transactionRecordContext(client: DynamoDBDocumentClient, t
   return withBookkeepingReadSnapshot(async () => {
     // The links and documents the record lists come from the same one read of the table as the snapshot.
     preloadBookkeepingTable(client);
-    const [links, documents] = await Promise.all([listBookkeepingItems(client, "link"), listBookkeepingItems(client, "document")]);
-    return transactionRecordFrom(transaction, links, documents, await readSnapshot(client, { preloaded: { links, documents } }));
+    const periods = matchPeriods(transaction);
+    const books = { links: listBookkeepingItems(client, "link"), documents: listBookkeepingItems(client, "document") };
+    const [links, documents, data] = await Promise.all([
+      books.links, books.documents, readSnapshot(client, { preloaded: books, pendingEmailInvoicePeriods: periods }),
+    ]);
+    return timedSync("record", () => transactionRecordFrom(transaction, links, documents, data, periods));
   });
 }
 
@@ -812,6 +844,7 @@ function transactionRecordFrom(
   links: Awaited<ReturnType<typeof listBookkeepingItems>>,
   documents: Awaited<ReturnType<typeof listBookkeepingItems>>,
   data: Snapshot,
+  periods: readonly string[],
 ) {
   const id = String(transaction.id || "");
   const decisions = mergedDecisions(data.months);
@@ -819,7 +852,10 @@ function transactionRecordFrom(
     issuedInvoices: data.issuedInvoices,
     receivedInvoiceDocuments: data.receivedInvoiceDocuments,
   });
-  const views = matchPeriods(transaction).map((period) => viewFor(period, data, pairing, decisions));
+  const views = periods.map((period) => ({
+    ...monthTableFor(period, data, pairing, decisions),
+    invoiceDispositions: data.months.get(period)?.invoiceDispositions || {},
+  }));
   let review: (ReviewRow & { period: string }) | null = null;
   for (const view of views) {
     const row = reviewStateFor(view, data).rows.find((candidate) => candidate.id === id);

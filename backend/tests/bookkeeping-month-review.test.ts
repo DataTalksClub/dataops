@@ -8,12 +8,13 @@ import { isClassified, monthReviewState, MonthNotReadyError, notReadyReasons } f
 import type { Invoice } from "../src/invoices/model";
 import { createInvoice } from "../src/invoices/store";
 import type { MonthRow } from "../src/reconcile/month";
-import { attachProof, closeMonth, monthPackage } from "../src/reconcile/monthService";
+import { attachProof, buildMonths, closeMonth, monthPackage } from "../src/reconcile/monthService";
+import { saveStatement } from "../src/reconcile/service";
 import { handleBookkeepingRoutes } from "../src/routes/bookkeeping";
 import { handleReconcileRoutes } from "../src/routes/reconcile";
 import { createUserWithId } from "../src/db/users";
-import { PutCommand } from "@aws-sdk/lib-dynamodb";
-import { TABLE_BOOKKEEPING } from "../src/db/tableNames";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { TABLE_BOOKKEEPING, TABLE_INTAKE } from "../src/db/tableNames";
 import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 
 const draft = (id: string, fields: Invoice["fields"], createdAt = "2041-03-20T10:00:00.000Z"): Invoice => ({
@@ -450,6 +451,44 @@ describe("review actions and the export gate", () => {
     assert.equal((await call("GET", "/api/bookkeeping/transactions/record-a/record")).body.review.review, "reviewed");
     assert.equal((await call("GET", "/api/bookkeeping/transactions/no-such-row/record")).status, 404);
     assert.equal((await call("PUT", "/api/bookkeeping/transactions/record-a/record", {})).status, 405);
+  });
+
+  it("preserves record month rows while reading intake only for drafts that can match", async () => {
+    const period = "2055-02";
+    await payment("record-scope", period, { transactionDate: `${period}-15`, paidDate: `${period}-15` });
+    await saveStatement(client, {
+      accountId: "finom", period,
+      rows: [{ date: `${period}-15`, amount: "-14.00", currency: "EUR", counterparty: "Invented Cloud" }],
+    });
+    const fields = { amount: "14.00", currency: "EUR", counterparty: "Invented Cloud" };
+    for (const [id, date] of [["draft-dated", `${period}-15`], ["draft-undated", ""], ["draft-irrelevant", "2054-01-15"]]) {
+      const key = `INTAKE#${id}`;
+      await client.send(new PutCommand({
+        TableName: TABLE_INTAKE,
+        Item: { PK: key, SK: key, id, sourceReceivedAt: `${period}-15T00:00:00.000Z`, metadata: { recipientRoute: "invoice" } },
+      }));
+      const invoice = draft(id, date ? { ...fields, transactionDate: date } : fields);
+      invoice.source.intakeItemIds = [id];
+      await createInvoice(client, invoice);
+    }
+    const [month] = await buildMonths(client, [period]);
+    const fullRows = JSON.parse(JSON.stringify(month.rows));
+    const intakeKeys: string[] = [];
+    const send = client.send;
+    client.send = ((command: unknown, ...args: unknown[]) => {
+      if (command instanceof GetCommand && command.input.TableName === TABLE_INTAKE) {
+        intakeKeys.push(String(command.input.Key?.PK));
+      }
+      return Reflect.apply(send, client, [command, ...args]);
+    }) as typeof client.send;
+    try {
+      const { status, body } = await call("GET", "/api/bookkeeping/transactions/record-scope/record");
+      assert.equal(status, 200);
+      assert.deepEqual(body.months, [{ period, rows: fullRows }]);
+      assert.deepEqual(intakeKeys.sort(), ["INTAKE#draft-dated", "INTAKE#draft-undated"]);
+    } finally {
+      client.send = send;
+    }
   });
 
   it("treats closing and reviewing as separate: a closed month still takes marks, and still refuses export for a row added later", async () => {

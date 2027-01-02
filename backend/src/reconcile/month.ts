@@ -954,7 +954,7 @@ export function isVerifiedBankMatch(row: MonthRow) {
     && (row.bank.currency !== row.ledger.currency || Number(row.amountDifference || 0) === 0);
 }
 
-function matchesPendingEmailInvoice(bank: BankTx, invoice: PendingEmailInvoice, dateLagDays: number): boolean {
+export function matchesPendingEmailInvoice(bank: BankTx, invoice: Pick<PendingEmailInvoice, "fields" | "receivedAt">, dateLagDays: number): boolean {
   const invoiceDate = invoice.fields.transactionDate || invoice.fields.paidDate || invoice.receivedAt || "";
   const bankDay = dayOf(bank.date);
   const invoiceDay = invoiceDate ? dayOf(invoiceDate) : Number.NaN;
