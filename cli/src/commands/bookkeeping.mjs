@@ -52,6 +52,8 @@ Usage
       first needs its receipt or its kind. Dry-run by default.
   dataops bookkeeping unmark-reviewed YYYY-MM <row-id>... [--apply]
       Set rows back to pending review.
+      Both commands accept full row IDs or unique hexadecimal prefixes
+      of at least 8 characters within the selected month.
 
   dataops bookkeeping sync --sheet <spreadsheet-id> [--apply]
   dataops bookkeeping sync <csv-dir> [--apply]
@@ -697,7 +699,19 @@ async function changeReview(args, io, action) {
   const [period, ...named] = args._.map(String);
   if (!MONTH_ARG.test(period || "") || (undo && args.all) || (args.all ? named.length > 0 : named.length === 0)) throw new UsageError(usage);
   const api = apiFor(args);
+  const isPrefix = (id) => /^[0-9a-f]{8,63}$/.test(id);
   let ids = named;
+  if (!args.all && named.some(isPrefix)) {
+    const { rows } = await api.get("/api/bookkeeping/review", { query: { period } });
+    const rowIds = new Set(rows.map((row) => row.id));
+    ids = [...new Set(named.map((id) => {
+      if (!isPrefix(id) || rowIds.has(id)) return id;
+      const matches = [...rowIds].filter((full) => full.startsWith(id));
+      if (!matches.length) throw new UsageError(`No review row matches "${id}" in ${period}.`);
+      if (matches.length > 1) throw new UsageError(`Ambiguous review row "${id}" in ${period}. Use the full ID.`);
+      return matches[0];
+    }))];
+  }
   if (args.all) {
     const state = await api.get("/api/bookkeeping/review", { query: { period } });
     ids = state.rows.filter((row) => row.kind === "transaction" && row.review === "pending").map((row) => row.id);

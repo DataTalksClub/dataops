@@ -278,6 +278,29 @@ test("review lists what keeps a month's accountant outputs back", async () => {
   assert.equal(await run(["bookkeeping", "review", "2043"], captureIo()), 2);
 });
 
+test("review and mark use the same month-end row and refuse ambiguous or missing prefixes before writing", async () => {
+  const period = "2043-02";
+  const id = "abcd1234" + "0".repeat(56);
+  const row = { ...reviewState().rows[0], date: "2043-02-28", id };
+  const rows = [row];
+  const calls = fakePortal({
+    "GET /api/bookkeeping/review": ({ query }) => reviewState({ rows: query.period === period ? rows : [] }),
+    "POST /api/bookkeeping/review/mark": () => ({ changed: 1, state: reviewState() }),
+  });
+  const list = captureIo();
+  assert.equal(await run(["bookkeeping", "review", period, "--json"], list), 0);
+  const prefix = list.json().rows[0].id.slice(0, 8);
+  const preview = captureIo();
+  assert.equal(await run(["bookkeeping", "mark-reviewed", period, prefix, "--json"], preview), 0);
+  assert.deepEqual(preview.json().ids, [id]);
+  assert.equal(await run(["bookkeeping", "mark-reviewed", period, prefix, id, "--apply"], captureIo()), 0);
+  assert.deepEqual(calls.at(-1).body, { period, ids: [id] });
+  assert.equal(await run(["bookkeeping", "mark-reviewed", "2043-03", prefix, "--apply"], captureIo()), 2);
+  rows.push({ ...row, id: prefix + "1".repeat(56) });
+  assert.equal(await run(["bookkeeping", "mark-reviewed", period, prefix, "--apply"], captureIo()), 2);
+  assert.equal(calls.filter(({ method }) => method === "POST").length, 1);
+});
+
 test("mark-reviewed previews, then marks the named rows or every ready row on --apply; unmark-reviewed sets them back", async () => {
   const saved = (changed) => ({ period: "2043-02", changed, state: reviewState({ pending: 1 }) });
   let calls = fakePortal({
