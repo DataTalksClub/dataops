@@ -92,18 +92,24 @@ export function financeSummary(client: DynamoDBDocumentClient, query: { year: st
 async function summaryFromBooks(client: DynamoDBDocumentClient, query: { year: string }, today: string): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
   // Every list below lives in the bookkeeping table: one read of it serves them all.
   preloadBookkeepingTable(client);
-  const [rows, invoices, statements, accounts, documents, links] = await timed('read', () => Promise.all([
-    listTransactions(client),
-    listInvoices(client),
-    listStatements(client),
+  const books = {
+    transactions: listTransactions(client),
+    invoices: listInvoices(client),
+    statements: listStatements(client),
+    documents: listBookkeepingItems(client, 'document'),
+    links: listBookkeepingItems(client, 'link'),
+  };
+  // Start the CRM-backed reconciliation reads alongside the bookkeeping scan.
+  const [rows, invoices, statements, accounts, documents, links, reconciliation, taxReturn] = await Promise.all([
+    books.transactions,
+    books.invoices,
+    books.statements,
     listBookkeepingItems(client, 'account'),
-    listBookkeepingItems(client, 'document'),
-    listBookkeepingItems(client, 'link'),
-  ]));
-  const reconciliation = await snapshot(client, {
-    preloaded: { statements, transactions: rows, links, documents, invoices },
-    includePendingEmailInvoices: false,
-  });
+    books.documents,
+    books.links,
+    snapshot(client, { preloaded: books, includePendingEmailInvoices: false }),
+    getTaxReturn(client, Number(query.year)),
+  ]);
   const pairs = financePairings(reconciliation);
   const ownerWithdrawals = ownerWithdrawalBankKeys(
     reconciliation.bank,
@@ -147,7 +153,6 @@ async function summaryFromBooks(client: DynamoDBDocumentClient, query: { year: s
   }));
   // A stored Bescheid record closes the year: the summary carries the official
   // figures next to the ledger-based payment buckets.
-  const taxReturn = await getTaxReturn(client, Number(query.year));
   return { ...summary, rateErrors: errors, taxReturn };
 }
 
@@ -257,14 +262,17 @@ export async function finomBalance(client: DynamoDBDocumentClient): Promise<Bala
   return balance ? { accountId: 'finom', amount: Number(balance.amount), currency: 'EUR', asOf: balance.asOf, source: `statement ${balance.statementId}` } : null;
 }
 
-export async function financeUpcoming(client: DynamoDBDocumentClient, days: number, today = berlinToday(), loadBalance: () => Promise<Balance | null> = () => finomBalance(client)) {
+export function financeUpcoming(client: DynamoDBDocumentClient, days: number, today = berlinToday(), loadBalance: () => Promise<Balance | null> = () => finomBalance(client)) {
+  return withBookkeepingReadSnapshot(() => upcomingFromBooks(client, days, today, loadBalance));
+}
+
+async function upcomingFromBooks(client: DynamoDBDocumentClient, days: number, today: string, loadBalance: () => Promise<Balance | null>) {
   preloadBookkeepingTable(client);
-  const [schedule, rows, statements, balance] = await Promise.all([
-    listTaxSchedule(client), listTransactions(client), listStatements(client), loadBalance(),
+  const books = { transactions: listTransactions(client), statements: listStatements(client) };
+  const [schedule, rows, statements, balance, reconciliation] = await Promise.all([
+    listTaxSchedule(client), books.transactions, books.statements, loadBalance(),
+    snapshot(client, { preloaded: books, includePendingEmailInvoices: false }),
   ]);
-  const reconciliation = await snapshot(client, {
-    preloaded: { statements, transactions: rows }, includePendingEmailInvoices: false,
-  });
   const ledger = rows as LedgerRow[];
   const { kept, duplicates } = dedupe(ledger);
   const canonical = new Map(duplicates.map((duplicate) => [duplicate.droppedId, duplicate.keptId]));

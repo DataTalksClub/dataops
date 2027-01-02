@@ -1,6 +1,7 @@
-import { PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_BOOKKEEPING } from '../db/tableNames';
+import { scanBookkeepingRows } from '../db/bookkeepingTableRead';
 import type { ScheduleEntry } from './upcoming';
 
 // The tax and insurance debit schedule: one TAX_SCHEDULE#<id> item per
@@ -13,19 +14,10 @@ export class ScheduleVersionConflict extends Error {
 }
 
 export async function listTaxSchedule(client: DynamoDBDocumentClient): Promise<ScheduleEntry[]> {
-  const out: ScheduleEntry[] = [];
-  let ExclusiveStartKey: Record<string, unknown> | undefined;
-  do {
-    const result = await client.send(new ScanCommand({
-      TableName: TABLE_BOOKKEEPING,
-      FilterExpression: 'begins_with(PK, :prefix)',
-      ExpressionAttributeValues: { ':prefix': 'TAX_SCHEDULE#' },
-      ExclusiveStartKey,
-    }));
-    for (const { PK: _pk, SK: _sk, ...item } of result.Items || []) out.push(item as ScheduleEntry);
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  const rows = await scanBookkeepingRows(client, { ':prefix': 'TAX_SCHEDULE#' });
+  return rows
+    .map(({ PK: _pk, SK: _sk, ...item }) => item as ScheduleEntry)
+    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /**

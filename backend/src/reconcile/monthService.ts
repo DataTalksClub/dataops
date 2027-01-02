@@ -612,13 +612,14 @@ async function listPendingEmailInvoices(client: DynamoDBDocumentClient, allInvoi
   return candidates.filter((candidate): candidate is PendingEmailInvoice => candidate !== null);
 }
 
-export type SnapshotPreload = {
+type SnapshotInputs = {
   statements?: Awaited<ReturnType<typeof listStatements>>;
   transactions?: Awaited<ReturnType<typeof listTransactions>>;
   links?: Awaited<ReturnType<typeof listBookkeepingItems>>;
   documents?: Awaited<ReturnType<typeof listBookkeepingItems>>;
   invoices?: Awaited<ReturnType<typeof listInvoices>>;
 };
+export type SnapshotPreload = { [K in keyof SnapshotInputs]: SnapshotInputs[K] | Promise<NonNullable<SnapshotInputs[K]>> };
 
 export async function snapshot(
   client: DynamoDBDocumentClient,

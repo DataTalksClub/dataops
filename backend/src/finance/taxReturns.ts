@@ -1,4 +1,4 @@
-import { PutCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_BOOKKEEPING } from '../db/tableNames';
 
@@ -81,27 +81,15 @@ export function validateTaxReturnRecord(value: Record<string, unknown>): string[
   return errors;
 }
 
-export async function listTaxReturns(client: DynamoDBDocumentClient): Promise<TaxReturnRecord[]> {
-  const out: TaxReturnRecord[] = [];
-  let ExclusiveStartKey: Record<string, unknown> | undefined;
-  do {
-    const result = await client.send(new ScanCommand({
-      TableName: TABLE_BOOKKEEPING,
-      FilterExpression: 'begins_with(PK, :prefix)',
-      ExpressionAttributeValues: { ':prefix': 'TAX_RETURN#' },
-      ExclusiveStartKey,
-    }));
-    for (const { PK: _pk, SK: _sk, version: _version, updatedAt: _at, updatedBy: _by, ...item } of result.Items || []) {
-      out.push(item as TaxReturnRecord);
-    }
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return out.sort((a, b) => a.year - b.year);
-}
-
 export async function getTaxReturn(client: DynamoDBDocumentClient, year: number): Promise<TaxReturnRecord | null> {
-  const stored = await listTaxReturns(client);
-  return stored.find((record) => record.year === year) || null;
+  const { Item } = await client.send(new GetCommand({
+    TableName: TABLE_BOOKKEEPING,
+    Key: key(year),
+    ConsistentRead: true,
+  }));
+  if (!Item || Item.year !== year) return null;
+  const { PK: _pk, SK: _sk, version: _version, updatedAt: _at, updatedBy: _by, ...record } = Item;
+  return record as TaxReturnRecord;
 }
 
 /** Create or replace one year's record. Replaces without versioning: the Bescheid data is authoritative. */
