@@ -204,6 +204,8 @@ export function createTasksSurface(context) {
       if (isWorkspaceRouteFresh(routeToken)) refreshDocuments();
     };
     if (view === "queue") {
+      const { date, cardId } = getTaskRouteContext();
+      if (date || cardId) return null;
       const total = allWorkTasks(work).length;
       // A lane whose source did not answer has no count, not a zero.
       const sourceLoaded = (flag) =>

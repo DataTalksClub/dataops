@@ -29,6 +29,17 @@ export function renderTaskRouteContext(taskRouteContext, {
     .filter(Boolean)
     .join(" · ");
   routeContext.append(heading, summary);
+  if (taskRouteContext.pending?.size) {
+    const labels = {
+      "filter-card": "filter card",
+      "task-query": "filtered tasks",
+      "return-context": "return card",
+    };
+    const pending = document.createElement("p");
+    pending.setAttribute("role", "status");
+    pending.textContent = `Loading ${[...taskRouteContext.pending].map((source) => labels[source]).join(", ")}…`;
+    routeContext.append(pending);
+  }
   if (taskRouteContext.contextCardId && taskRouteContext.contextCard) {
     const open = document.createElement("button");
     open.type = "button";
@@ -88,7 +99,7 @@ export function renderTaskRouteContextFailure(failure, {
   retry.textContent = "Retry route context";
   retry.addEventListener("click", () => {
     const route = getActiveWorkspaceRoute();
-    navigateCanonicalWorkspace(route.path, route.params, { history: "none" });
+    navigateCanonicalWorkspace(route.path, route.params, { history: "none", reload: true });
   });
   const clear = document.createElement("button");
   clear.type = "button";

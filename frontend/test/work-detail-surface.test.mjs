@@ -1,6 +1,43 @@
 import { setAccessRole } from "../src/core/access.js";
+import { createRouteState, emptyTaskRouteContext } from "../src/surfaces/work-detail/route-state.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
+
+test("filtered queue data settles independently, and late responses cannot repaint a later selection", async () => {
+  const first = { path: "/tasks", params: new URLSearchParams("cardId=synthetic-card") };
+  const next = { path: "/tasks", params: new URLSearchParams("date=2026-07-07") };
+  const detail = { taskRouteContext: emptyTaskRouteContext(first) };
+  const requests = [];
+  const renders = [];
+  const state = createRouteState({
+    detail,
+    getActiveWorkspaceView: () => "tasks",
+    getActiveTasksSection: () => "queue",
+    getAllDocuments: () => [],
+    renderTasksSurface: () => renders.push({
+      pending: [...detail.taskRouteContext.pending],
+      tasks: detail.taskRouteContext.tasks,
+      failures: detail.taskRouteContext.failures.map(({ source }) => source),
+    }),
+    tasksFromWorkPayload: (result) => result.items,
+    workApiUrl: (path) => path,
+    request: (path) => new Promise((resolve, reject) => requests.push({ path, resolve, reject })),
+  });
+  const old = state.resolveTaskQueueRouteContext(first, 1);
+  assert.deepEqual([...detail.taskRouteContext.pending], ["task-query", "filter-card"]);
+  requests[1].resolve({ items: [{ id: "synthetic-task" }] });
+  await Promise.resolve();
+  assert.deepEqual(renders, [{ pending: ["filter-card"], tasks: [{ id: "synthetic-task" }], failures: [] }]);
+
+  state.setTaskRouteContextFromRoute(next);
+  const current = state.resolveTaskQueueRouteContext(next, 2);
+  requests[0].resolve({ card: { title: "Synthetic previous selection" } });
+  await old;
+  assert.equal(renders.length, 1);
+  requests[2].reject(new Error("Synthetic outage"));
+  await current;
+  assert.deepEqual(renders[1], { pending: [], tasks: [], failures: ["task-query"] });
+});
 
 import {
   addDaysIso,

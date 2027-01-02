@@ -1,5 +1,5 @@
 import { createCardPanel } from "./card-panel.js";
-import { createRouteState } from "./route-state.js";
+import { createRouteState, emptyTaskRouteContext } from "./route-state.js";
 import { createTaskActions } from "./task-actions.js";
 import { createTaskEvidence } from "./task-evidence.js";
 import { createTaskPanel } from "./task-panel.js";
@@ -135,19 +135,5 @@ export function createWorkDetailSurface(context) {
     resolveCardLabel: taskPanelApi.resolveCardLabel,
     resolveTaskQueueRouteContext: routeStateApi.resolveTaskQueueRouteContext,
     setTaskRouteContextFromRoute: routeStateApi.setTaskRouteContextFromRoute,
-  };
-}
-
-function emptyTaskRouteContext(route = null) {
-  const date = route?.params.get("date") || "";
-  const cardId = route?.params.get("cardId") || "";
-  return {
-    date,
-    cardId,
-    contextCardId: route?.params.get("contextCardId") || "",
-    tasks: date || cardId ? [] : null,
-    filterCard: null,
-    contextCard: null,
-    failures: [],
   };
 }

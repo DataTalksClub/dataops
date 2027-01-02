@@ -1,3 +1,20 @@
+export function emptyTaskRouteContext(route = null) {
+  const date = route?.params.get("date") || "";
+  const cardId = route?.params.get("cardId") || "";
+  const contextCardId = route?.params.get("contextCardId") || "";
+  const pending = new Set();
+  if (date || cardId) pending.add("task-query");
+  if (cardId) pending.add("filter-card");
+  if (contextCardId) pending.add("return-context");
+  return {
+    date, cardId, contextCardId, pending,
+    tasks: date || cardId ? [] : null,
+    filterCard: null,
+    contextCard: null,
+    failures: [],
+  };
+}
+
 export function createRouteState(context) {
   const {
     body,
@@ -122,20 +139,6 @@ export function createRouteState(context) {
     }
   }
 
-  function emptyTaskRouteContext(route = null) {
-    const date = route?.params.get("date") || "";
-    const cardId = route?.params.get("cardId") || "";
-    return {
-      date,
-      cardId,
-      contextCardId: route?.params.get("contextCardId") || "",
-      tasks: date || cardId ? [] : null,
-      filterCard: null,
-      contextCard: null,
-      failures: [],
-    };
-  }
-
   function resetTaskPanel() {
     detail.activeTaskPanelId = null;
     detail.activeTaskPanelTask = null;
@@ -248,34 +251,28 @@ export function createRouteState(context) {
           }
         : null,
     ].filter(Boolean);
-    const results = await Promise.allSettled(
-      sources.map((entry) => entry.load()),
-    );
-    if (!isWorkspaceRouteFresh(token) || detail.taskRouteContext !== context)
-      return;
-    results.forEach((result, index) => {
-      const entry = sources[index];
-      if (result.status === "rejected") {
+    const isCurrentQueue = () => detail.taskRouteContext === context
+      && getActiveWorkspaceView() === "tasks" && getActiveTasksSection() === "queue";
+    await Promise.all(sources.map(async (entry) => {
+      try {
+        const value = await entry.load();
+        if (!isCurrentQueue()) return;
+        if (entry.source === "filter-card") context.filterCard = value.card || value;
+        else if (entry.source === "task-query") context.tasks = tasksFromWorkPayload(value);
+        else context.contextCard = value.card || value;
+      } catch (error) {
+        if (!isCurrentQueue()) return;
         context.failures.push({
           source: entry.source,
           id: entry.id,
-          status: result.reason?.status === 404 ? "not-found" : "error",
-          error: result.reason?.message || "Request failed",
+          status: error?.status === 404 ? "not-found" : "error",
+          error: error?.message || "Request failed",
         });
-        return;
       }
-      if (entry.source === "filter-card")
-        context.filterCard = result.value.card || result.value;
-      else if (entry.source === "task-query")
-        context.tasks = tasksFromWorkPayload(result.value);
-      else context.contextCard = result.value.card || result.value;
-    });
-    if (
-      getActiveWorkspaceView() === "tasks" &&
-      getActiveTasksSection() === "queue"
-    )
+      context.pending.delete(entry.source);
       renderTasksSurface(getAllDocuments(), "queue");
-    if (detail.activeTaskPanelTask && isWorkspaceRouteFresh(token))
+    }));
+    if (sources.length && detail.activeTaskPanelTask && isWorkspaceRouteFresh(token))
       renderTaskPanel({ preserveDrafts: true });
   }
 

@@ -1,3 +1,5 @@
+import { setControlPending } from "../operations-overview.js";
+
 export function renderQueueUnavailableState(retryWork) {
   const wrap = document.createElement("div");
   wrap.className = "ops-queue-unavailable";
@@ -11,7 +13,14 @@ export function renderQueueUnavailableState(retryWork) {
     retry.type = "button";
     retry.className = "quiet-button ops-queue-retry";
     retry.textContent = "Retry loading tasks";
-    retry.addEventListener("click", () => retryWork());
+    retry.addEventListener("click", async () => {
+      setControlPending(retry, { pending: true });
+      try {
+        await retryWork();
+      } finally {
+        if (retry.isConnected) setControlPending(retry, { pending: false, label: "Retry loading tasks" });
+      }
+    });
     wrap.append(retry);
   }
   return wrap;

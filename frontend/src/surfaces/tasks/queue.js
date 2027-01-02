@@ -194,7 +194,10 @@ export function createTaskQueue(context) {
       else completedThisSession.delete(task.id);
     }
     const cardsById = state.workSnapshot.cardsById || new Map();
-    const anySourceLoaded = Boolean(
+    const filtered = Array.isArray(taskRouteContext.tasks);
+    const filteredLoading = taskRouteContext.pending?.has("task-query");
+    const filteredFailure = taskRouteContext.failures.some(({ source }) => source === "task-query");
+    const anySourceLoaded = filtered ? !filteredLoading && !filteredFailure : Boolean(
       model?.stats?.liveLoaded !== false && (
         state.workSnapshot.todayLoaded ||
         state.workSnapshot.overdueLoaded ||
@@ -250,7 +253,8 @@ export function createTaskQueue(context) {
 
     const board = document.createElement("div");
     board.className = "ops-queue-board";
-    board.dataset.loadState = anySourceLoaded ? "ready" : workErrors.length > 0 ? "unavailable" : "loading";
+    const unavailable = filtered ? filteredFailure : workErrors.length > 0;
+    board.dataset.loadState = anySourceLoaded ? "ready" : unavailable ? "unavailable" : "loading";
 
     // The create actions sit in the toolbar directly above the rows, after
     // the filters, never in the page header's corner.
@@ -264,9 +268,9 @@ export function createTaskQueue(context) {
       filters.append(...createActions);
       section.prepend(filters);
       if (!anySourceLoaded) {
-        if (workErrors.length === 0) {
+        if (!unavailable) {
           board.append(renderQueueSkeleton());
-        } else {
+        } else if (!filtered) {
           board.append(renderQueueUnavailableState(retryWork));
         }
         return;
@@ -332,6 +336,11 @@ export function createTaskQueue(context) {
           emptyMsg.textContent = activeResourceFilter === "none"
             ? "Every open task here needs an external system."
             : `No open tasks here need ${resourceLabel(activeResourceFilter, state.workSnapshot.resourcesById)}.`;
+          board.append(emptyMsg);
+        } else if (filtered && !routedTasks.length) {
+          const emptyMsg = document.createElement("p");
+          emptyMsg.className = "ops-empty";
+          emptyMsg.textContent = "No tasks match this queue context.";
           board.append(emptyMsg);
         } else if (scope) {
           const emptyMsg = document.createElement("p");
