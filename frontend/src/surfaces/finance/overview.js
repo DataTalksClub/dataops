@@ -430,6 +430,7 @@ export function createFinanceOverviewSurface(context) {
     // current year only, never to a closed year.
     let upcomingHtml = "";
     let upcomingError = "";
+    let upcomingStarted = false;
     let estimateClosed = false;
     let estimatePending = true;
     let shown = null;
@@ -448,6 +449,7 @@ export function createFinanceOverviewSurface(context) {
     }
 
     function loadUpcoming() {
+      upcomingStarted = true;
       upcomingError = "";
       upcomingHtml = "";
       const box = surface.querySelector("[data-fin-upcoming]");
@@ -457,7 +459,6 @@ export function createFinanceOverviewSurface(context) {
         .catch((error) => { upcomingError = escapeHtml(error?.message || "request failed"); })
         .finally(() => { if (surface.isConnected) syncUpcoming(); });
     }
-    loadUpcoming();
 
     // The chart is drawn for the width it has, so its text keeps a readable
     // size from a phone to a wide window.
@@ -498,7 +499,10 @@ export function createFinanceOverviewSurface(context) {
         estimateClosed = isFinishedYear(summary, today);
         estimatePending = !estimateClosed;
         if (estimateClosed) syncUpcoming();
-        else loadTaxEstimate();
+        else {
+          loadTaxEstimate();
+          if (!upcomingStarted && period.year === currentYear && surface.querySelector("[data-fin-upcoming]")) loadUpcoming();
+        }
       } catch (error) {
         if (!isCurrent(mine)) return;
         shown = null;

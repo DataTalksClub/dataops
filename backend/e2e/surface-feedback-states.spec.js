@@ -73,6 +73,57 @@ test.describe('issue 204 owning-surface feedback', () => {
     await stopOwnedTestServer(server);
   });
 
+  test('Finance immediately shows the selected year during slow summary reads', async ({ browser }) => {
+    const context = await ownedContext(browser, { viewport: MOBILE, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    await setupPageWithAuth(page);
+    await page.clock.setFixedTime(new Date('2027-01-02T10:00:00Z'));
+    let release2025;
+    let release2024;
+    const old = new Promise((resolve) => { release2025 = resolve; });
+    const latest = new Promise((resolve) => { release2024 = resolve; });
+    let upcomingReads = 0;
+    await page.route('**/api/finance/upcoming*', async (route) => {
+      upcomingReads += 1;
+      await route.fulfill({ json: { debits: [], days: 60 } });
+    });
+    await page.route('**/api/finance/summary*', async (route) => {
+      const year = new URL(route.request().url()).searchParams.get('year');
+      if (year === '2025') await old;
+      if (year === '2024') {
+        await latest;
+        await route.fulfill({ status: 503, json: { message: 'Synthetic outage' } });
+        return;
+      }
+      await route.fulfill({ json: { period: { label: year }, totals: { entryCount: 0 } } });
+    });
+    try {
+      await page.goto(`${baseURL}/finance?year=2026`);
+      await expect(page.getByText('Nothing booked in 2026')).toBeVisible();
+      const firstFrame = await page.locator('[data-fin-year="2025"]').evaluate((button) => {
+        button.click();
+        return new Promise((resolve) => requestAnimationFrame(() => resolve({
+          label: document.querySelector('[data-fin-label]').textContent,
+          previousYearStillShown: Boolean(document.querySelector('[data-fin-empty]')),
+        })));
+      });
+      expect(firstFrame.label).toBe('Loading 2025…');
+      expect(firstFrame.previousYearStillShown).toBe(false);
+      await page.getByRole('button', { name: '2024', exact: true }).tap();
+      const oldResponse = page.waitForResponse((response) => response.url().endsWith('/api/finance/summary?year=2025'));
+      release2025();
+      await oldResponse;
+      await expect(page.locator('[data-fin-label]')).toHaveText('Loading 2024…');
+      release2024();
+      await expect(page.locator('[data-fin-body]').getByRole('alert')).toContainText('Could not load the finance summary');
+      expect(upcomingReads).toBe(0);
+    } finally {
+      release2025();
+      release2024();
+      await context.close();
+    }
+  });
+
   test('the Tasks queue reports loading, ready, and unavailable work in its own summary', async ({ browser }) => {
     const context = await ownedContext(browser, { viewport: DESKTOP });
     const page = await context.newPage();
