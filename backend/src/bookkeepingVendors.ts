@@ -17,11 +17,18 @@ function vendorKey(value: unknown) {
   return words.join(" ");
 }
 
+const vendorByAlias = new Map<string, string>();
+for (const { canonical, names } of aliases) {
+  for (const name of names) {
+    const key = vendorKey(name);
+    if (!vendorByAlias.has(key)) vendorByAlias.set(key, canonical);
+  }
+}
+
 /** Canonical display label; the original counterparty stays in `counterparty`. */
 export function canonicalBookkeepingCounterparty(value: unknown) {
   const raw = String(value || "").trim();
-  const key = vendorKey(raw);
-  return aliases.find((rule) => rule.names.some((name) => vendorKey(name) === key))?.canonical || raw || "Unknown vendor";
+  return vendorByAlias.get(vendorKey(raw)) || raw || "Unknown vendor";
 }
 
 /** The ledger row as the portal sees it: canonical vendor label plus the
